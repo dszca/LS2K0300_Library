@@ -1,0 +1,55 @@
+# 本文件记录本轮红块触发链路改动边界，目标目录不是 git 仓库时用于复审和手工回退。
+# 目标文件：
+# /home/rosw/桌面/LS2K0300_Library-master_new/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/code/image.cpp
+#
+# 本轮目标：
+# - 红块触发从“纯红 mask + connectedComponentsWithStats 面积阈值”改为“Pixle 二值图白黑跳变 + frame2 原图验红”。
+# - 扫描从 y=100 开始，列范围 x=50~110，每列最多取一个白到黑跳变点。
+# - 触发阈值改成有效红色跳变列数，不再以红块连通域面积作为主触发。
+# - ROI 裁剪、图传 ROI 框、NCNN 输入 48x48、labels 和分类映射保持不变。
+#
+# 回退方式：
+# 1. 在 update_red_roi_cache_and_preview() 中恢复 build_red_mask_best(...) 和
+#    find_bottom_red_trigger_components(...) 的调用。
+# 2. 删除 find_red_binary_edge_trigger_components() 与 is_red_near_binary_edge()。
+# 3. 删除 RED_EDGE_* 参数区，恢复用 RED_SLOWDOWN_PIXEL_MIN / RED_PIXEL_MIN 作为阈值。
+
+--- image.cpp.before_red_binary_edge
++++ image.cpp.after_red_binary_edge
+@@
++#define RED_EDGE_SCAN_START_Y 100
++#define RED_EDGE_SCAN_X_MIN 50
++#define RED_EDGE_SCAN_X_MAX 110
++#define RED_EDGE_BLACK_RUN_MIN 2
++#define RED_EDGE_SLOWDOWN_MIN_POINTS 1
++#define RED_EDGE_TRIGGER_MIN_POINTS 2
++#define RED_EDGE_RED_CHECK_X_RADIUS 1
++#define RED_EDGE_RED_CHECK_UP_ROWS 3
+@@
++static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge_y);
++static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
++                                                    int slowdown_min_points,
++                                                    int trigger_min_points,
++                                                    RedTriggerComponent* slowdown_best,
++                                                    RedTriggerComponent* trigger_best);
+@@
+-    cv::Mat mask;
+-    const RedSearchWindow search_window = build_red_search_window(frame2.cols, frame2.rows);
+-    build_red_mask_best(frame2, mask, ...);
+-    find_bottom_red_trigger_components(mask, search_window, RED_SLOWDOWN_PIXEL_MIN, RED_PIXEL_MIN, &slowdown_comp, &trigger_comp);
++    find_red_binary_edge_trigger_components(frame2,
++                                            RED_EDGE_SLOWDOWN_MIN_POINTS,
++                                            RED_EDGE_TRIGGER_MIN_POINTS,
++                                            &slowdown_comp,
++                                            &trigger_comp);
+@@
++    if(luzhang != 0)
++    {
++        g_red_slowdown_active = 0;
++        red_streak = 0;
++        infer_tick = 0;
++        active = false;
++        g_class_prepare_active = 0;
++        clear_red_roi_cache_and_preview();
++        return;
++    }

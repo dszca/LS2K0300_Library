@@ -1,0 +1,1504 @@
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 1   
+
+
+C251 COMPILER V5.60.0, COMPILATION OF MODULE image
+OBJECT MODULE PLACED IN .\out_file\image.obj
+COMPILER INVOKED BY: D:\Keil_v5\C251\BIN\C251.EXE ..\code\image.c LARGE ROM(HUGE) WARNINGLEVEL(3) OPTIMIZE(1,SIZE) BROWS
+                    -E INCDIR(..\..\libraries\zf_common;..\..\libraries\zf_components;..\..\libraries\zf_device;..\..\libraries\zf_driver;..\
+                    -user;..\code;..\..\libraries\zf_components\stc32g_usb_lib;..\..\libraries\zf_components\seekfree_assistant) DEBUG PRINT(
+                    -.\out_file\image.lst) TABS(2) OBJECT(.\out_file\image.obj) 
+
+stmt  level    source
+
+    1          /*
+    2           * image.c
+    3           *
+    4           *  Created on: 2026Äê1ÔÂ26ÈÕ
+    5           *      Author: fengyuling
+    6           */
+    7          #include "image.h"
+    8          
+    9          
+   10          ///*È¡¾ø¶ÔÖµ*/
+   11          //int16 abs(int16 value)
+   12          //{
+   13          // if(value>=0) return value;
+   14          // else return -value;
+   15          
+   16          //}
+   17          /*
+   18          º¯ÊýÃû³Æ£ºint16 limit(int16 x, int16 y)
+   19          ¹¦ÄÜËµÃ÷£ºÇóx,yÖÐµÄ×îÐ¡Öµ
+   20          ²ÎÊýËµÃ÷£º
+   21          º¯Êý·µ»Ø£º·µ»ØÁ½ÖµÖÐµÄ×îÐ¡Öµ
+   22          ÐÞ¸ÄÊ±¼ä£º2022Äê9ÔÂ8ÈÕ
+   23          ±¸    ×¢£º
+   24          example£º  limit( x,  y)
+   25           */
+   26          int16 min(int16 x, int16 y)
+   27          {
+   28   1          return (x < y) ? x : y;
+   29   1      }
+   30          // º¯Êý£º·µ»ØÁ½¸öÊýÖÐµÄ×î´óÖµ
+   31          int16 max(int16 a, int16 b)
+   32          {
+   33   1          return (a > b) ? a : b;
+   34   1      }
+   35          //ÏÞ·ùº¯Êý
+   36          int clip(int x, int low, int up)
+   37          {
+   38   1          return x > up ? up : x < low ? low : x;
+   39   1      }
+   40          
+   41          float fclip(float x, float low, float up)
+   42          {
+   43   1          return x > up ? up : x < low ? low : x;
+   44   1      }
+   45          //-------------------------------------------------------------------------------------------------------
+             -------------
+   46          // º¯Êý¼ò½é     Çó¼Ð½Ç CYH-NYY
+   47          // ²ÎÊýËµÃ÷
+   48          // ·µ»Ø²ÎÊý
+   49          // Ê¹ÓÃÊ¾Àý     local_angle_points(ÊäÈëµã¼¯,ÊäÈëµã¼¯ÊýÁ¿,Êä³ö½Ç¼¯£¬µã¼ä¾à);
+   50          // ±¸×¢ÐÅÏ¢
+   51          //-------------------------------------------------------------------------------------------------------
+             -------------
+   52          
+   53          void local_angle_points(float pts_in[][2], int num, float angle_out[], int dist)
+   54          {
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 2   
+
+   55   1          int16 i = 0;
+   56   1          float dx1,dy1,dn1,dx2,dy2,dn2,c1,s1,c2,s2 ;
+   57   1          for ( i = 0; i < num; i++)
+   58   1        {
+   59   2              if (i <= 0 || i >= num - 1)
+   60   2                {
+   61   3                  angle_out[i] = 0;
+   62   3                  continue;
+   63   3                }
+   64   2               dx1 = pts_in[i][0] - pts_in[clip(i - dist, 0, num - 1)][0];
+   65   2               dy1 = pts_in[i][1] - pts_in[clip(i - dist, 0, num - 1)][1];
+   66   2               dn1 = sqrt(dx1 * dx1 + dy1 * dy1);
+   67   2               dx2 = pts_in[clip(i + dist, 0, num - 1)][0] - pts_in[i][0];
+   68   2               dy2 = pts_in[clip(i + dist, 0, num - 1)][1] - pts_in[i][1];
+   69   2               dn2 = sqrt(dx2 * dx2 + dy2 * dy2);
+   70   2               c1 = dx1 / dn1;
+   71   2               s1 = dy1 / dn1;
+   72   2               c2 = dx2 / dn2;
+   73   2               s2 = dy2 / dn2;
+   74   2              angle_out[i] = atan2(c1 * s2 - c2 * s1, c2 * c1 + s2 * s1);//¾¯¸æÌæ»»¹ýÊýÑ§Ä£ÐÍ
+   75   2          }
+   76   1      }
+   77          // ½Ç¶È±ä»¯ÂÊ·Ç¼«´óÒÖÖÆ   CYH-NYY
+   78          void nms_angle(float angle_in[], int num, float angle_out[], int kernel)
+   79          {
+   80   1          uint8 i,j;
+   81   1          int half = kernel / 2;
+   82   1          for ( i = 0; i < num; i++) {
+   83   2              angle_out[i] = angle_in[i];
+   84   2              for ( j = -half; j <= half; j++) {
+   85   3                  if (fabs(angle_in[clip(i + j, 0, num - 1)]) > fabs(angle_out[i])) {
+   86   4                      angle_out[i] = 0;
+   87   4                      break;
+   88   4                  }
+   89   3              }
+   90   2          }
+   91   1      }
+   92          /**
+   93          * @brief ×îÐ¡¶þ³Ë·¨
+   94          * @param uint8 begin                ÊäÈëÆðµã
+   95          * @param uint8 end                  ÊäÈëÖÕµã
+   96          * @param uint8 *border              ÊäÈëÐèÒª¼ÆËãÐ±ÂÊµÄ±ß½çÊ×µØÖ·
+   97          *  @see CTest       Slope_Calculate(start, end, border);//Ð±ÂÊ
+   98          * @return ·µ»ØËµÃ÷
+   99          *     -<em>false</em> fail
+  100          *     -<em>true</em> succeed
+  101          */
+  102          float Slope_Calculate(uint8 begin, uint8 end, uint8 *border)
+  103          {
+  104   1          float xsum = 0, ysum = 0, xysum = 0, x2sum = 0;
+  105   1          int16 i = 0;
+  106   1          float result = 0;
+  107   1          static float resultlast;
+  108   1      
+  109   1          for (i = begin; i < end; i++)
+  110   1          {
+  111   2              xsum += i;
+  112   2              ysum += border[i];
+  113   2              xysum += i * (border[i]);
+  114   2              x2sum += i * i;
+  115   2      
+  116   2          }
+  117   1          if ((end - begin)*x2sum - xsum * xsum) //ÅÐ¶Ï³ýÊýÊÇ·ñÎªÁã
+  118   1          {
+  119   2              result = ((end - begin)*xysum - xsum * ysum) / ((end - begin)*x2sum - xsum * xsum);
+  120   2              resultlast = result;
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 3   
+
+  121   2          }
+  122   1          else
+  123   1          {
+  124   2              result = resultlast;
+  125   2          }
+  126   1          return result;
+  127   1      }
+  128          
+  129          /**
+  130          * @brief ¼ÆËãÐ±ÂÊ½Ø¾à
+  131          * @param uint8 start                ÊäÈëÆðµã
+  132          * @param uint8 end                  ÊäÈëÖÕµã
+  133          * @param uint8 *border              ÊäÈëÐèÒª¼ÆËãÐ±ÂÊµÄ±ß½ç
+  134          * @param float *slope_rate          ÊäÈëÐ±ÂÊµØÖ·
+  135          * @param float *intercept           ÊäÈë½Ø¾àµØÖ·
+  136          *  @see CTest       calculate_s_i(start, end, r_border, &slope_l_rate, &intercept_l);
+  137          * @return ·µ»ØËµÃ÷
+  138          *     -<em>false</em> fail
+  139          *     -<em>true</em> succeed
+  140          */
+  141          void calculate_s_i(uint16 start, uint16 end, uint8 *border, float *slope_rate, float *intercept)
+  142          {
+  143   1          uint16 i, num = 0;
+  144   1          uint16 xsum = 0, ysum = 0;
+  145   1          float y_average, x_average;
+  146   1      
+  147   1          num = 0;
+  148   1          xsum = 0;
+  149   1          ysum = 0;
+  150   1          y_average = 0;
+  151   1          x_average = 0;
+  152   1          for (i = start; i < end; i++)
+  153   1          {
+  154   2              xsum += i;
+  155   2              ysum += border[i];
+  156   2              num++;
+  157   2          }
+  158   1      
+  159   1          //¼ÆËã¸÷¸öÆ½¾ùÊý
+  160   1          if (num)
+  161   1          {
+  162   2              x_average = (float)(xsum / num);
+  163   2              y_average = (float)(ysum / num);
+  164   2      
+  165   2          }
+  166   1      
+  167   1          /*¼ÆËãÐ±ÂÊ*/
+  168   1          *slope_rate = Slope_Calculate((uint8)start,(uint8)end,border);//Ð±ÂÊ
+  169   1          *intercept = y_average - (*slope_rate)*x_average;//½Ø¾à
+  170   1      }
+  171          
+  172          
+  173          
+  174          
+  175          
+  176          //****¸øÍ¼Ïñ¼ÓºÚ¿ò****//
+  177          //
+  178          void Hei_Kuang(void)
+  179          {
+  180   1          int j=0;
+  181   1          int i=0;
+  182   1          for(j=0;j<MT9V03X_H;j++)
+  183   1          {
+  184   2              mt9v03x_image[j][5]=0;
+  185   2              mt9v03x_image[j][6]=0;
+  186   2              mt9v03x_image[j][MT9V03X_W-5]=0;
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 4   
+
+  187   2              mt9v03x_image[j][MT9V03X_W-6]=0;
+  188   2          }
+  189   1          for( i=0;i<MT9V03X_W;i++)
+  190   1          {
+  191   2              mt9v03x_image[3][i]=0;
+  192   2              mt9v03x_image[MT9V03X_H-5][i]=0;
+  193   2          }
+  194   1      }
+  195          
+  196          
+  197          //
+  198          //-------------------------------------------------------------------------------------------------------
+             -------------
+  199          //***************¶Ô±È¶ÈËã·¨******************************//
+  200          //**************************************************** */
+  201          //**************************************************** */
+  202          uint8 reference_point;//¶¯Ì¬²Î¿¼µã
+  203          uint8 reference_col=SEARCH_IMAGE_W/2;//¶¯Ì¬²Î¿¼ÁÐ
+  204          
+  205          uint8 white_max_point;//¶¯Ì¬°×µã×î´óÖµ
+  206          uint8 white_min_point;//¶¯Ì¬°×µã×îÐ¡Öµ  
+  207          
+  208          uint8 reference_contrast_ratio=20;//¶¯Ì¬²Î¿¼¶Ô±È¶È
+  209          uint8 remote_distance[SEARCH_IMAGE_W];//°×µãÔ¶¶Ë¾àÀë
+  210          uint8 L_edge_line[SEARCH_IMAGE_H];//×ó±ßÏßµã×ø±ê
+  211          uint8 R_edge_line[SEARCH_IMAGE_H];//ÓÒ±ßÏßµã×ø±ê
+  212          uint8 reference_col_line[SEARCH_IMAGE_H];//²Î¿¼ÁÐ×ø±ê
+  213          
+  214          uint8 loss_L=0;//×ó¶ªÏß´ÎÊý
+  215          uint8 loss_R=0;//ÓÒ¶ªÏß´ÎÊý
+  216          
+  217          uint8 stop=0;//Í£³µ
+  218          //-------------------------------------------------------------------------------------------------------
+             -------------
+  219          // º¯Êý¼ò½é     ±éÀúÑ°ÕÒ¼«Öµ
+  220          // ²ÎÊýËµÃ÷      array_value£ºÊý×éÊ×µØÖ·  num0£ºÆðÊ¼Î»ÖÃ  num1£º½áÊøÎ»ÖÃ  model£º0ÕÒ×îÐ¡Öµ 1ÕÒ×î´óÖµ
+  221          // ·µ»Ø²ÎÊý      ¼«Öµ
+  222          // Ê¹ÓÃÊ¾Àý      find_extreme_value(Êý×éÊ×µØÖ·,ÆðÊ¼Î»ÖÃ,½áÊøÎ»ÖÃ,0»ò1);
+  223          // ±¸×¢ÐÅÏ¢
+  224          //-------------------------------------------------------------------------------------------------------
+             -------------
+  225          uint8 find_extreme_value(uint8*array_value,uint8 num0,uint8  num1,uint8 model)
+  226          {
+  227   1          uint8 i=0,temp=0,temp1=0,temp2=0,value=0;
+  228   1          if(num0>num1){
+  229   2              temp1=num0-num1;
+  230   2              temp2=num1;
+  231   2              array_value+=num0;
+  232   2              value=*array_value;
+  233   2              if(model)
+  234   2              {
+  235   3                  for(i=0;i<=temp1;i++)
+  236   3                  {
+  237   4                     temp=*(array_value-i);
+  238   4                     if(temp>value) {temp2=num0-i;value=temp;}
+  239   4                  }
+  240   3              }
+  241   2              else{
+  242   3                  for(i=0;i<=temp1;i++)
+  243   3                  {
+  244   4                     temp=*(array_value-i);
+  245   4                     if(temp<value) {temp2=num0-i;value=temp;}
+  246   4                  }
+  247   3              }
+  248   2          }
+  249   1          else{
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 5   
+
+  250   2              temp1=num1-num0;
+  251   2              temp2=num0;
+  252   2              array_value+=num0;
+  253   2              value=*array_value;
+  254   2              if(model)
+  255   2              {
+  256   3                  for(i=0;i<=temp1;i++)
+  257   3                  {
+  258   4                     temp=*(array_value+i);
+  259   4                     if(temp>value) {temp2=num0+i;value=temp;}
+  260   4                  }
+  261   3              }
+  262   2              else{
+  263   3                  for(i=0;i<=temp1;i++)
+  264   3                  {
+  265   4                     temp=*(array_value+i);
+  266   4                     if(temp<value) {temp2=num0+i;value=temp;}
+  267   4                  }
+  268   3              }
+  269   2          }
+  270   1          return temp2;
+  271   1      }
+  272          //-------------------------------------------------------------------------------------------------------
+             -------------
+  273          // º¯Êý¼ò½é     Ñ°ÕÒÌø±äµã  
+  274          // ²ÎÊýËµÃ÷      array_value£ºÊý×éÊ×µØÖ·  num0£ºÆðÊ¼Î»ÖÃ  num1£º½áÊøÎ»ÖÃ  jump_num£ºÌø±äãÐÖµ  model£º0·´Ï
+             -ò±éÀú 1ÕýÏò±éÀú
+  275          // ·µ»Ø²ÎÊý      Ìø±äµãÎ»ÖÃ
+  276          // Ê¹ÓÃÊ¾Àý      find_jump_point(Êý×éÊ×µØÖ·,ÆðÊ¼Î»ÖÃ,½áÊøÎ»ÖÃ,Ìø±äãÐÖµ,0»ò1);
+  277          // ±¸×¢ÐÅÏ¢
+  278          //-------------------------------------------------------------------------------------------------------
+             -------------
+  279          uint8 find_jump_point(uint8*array_value,uint8 num0,uint8  num1,uint8 jump_num,uint8 model)
+  280          {
+  281   1          uint8 temp_jump_point=0;
+  282   1          uint8 temp_data;
+  283   1          uint8 i=0;
+  284   1          if(model)
+  285   1          {
+  286   2              temp_jump_point=num0;
+  287   2              for(i=0;i<(num0-num1);i++)
+  288   2              {
+  289   3                  temp_data=abs(array_value[num0-i]-array_value[num0-i-1]);
+  290   3                  if(temp_data>jump_num)
+  291   3                  {
+  292   4                      temp_jump_point=(uint8)(num0-i);
+  293   4                      break;
+  294   4                  }
+  295   3              }
+  296   2             
+  297   2          }
+  298   1          else{
+  299   2              temp_jump_point=num1;
+  300   2              for(i=0;i<(num0-num1);i++)
+  301   2              {
+  302   3                  temp_data=abs(array_value[num1+i]-array_value[num1+i+1]);
+  303   3                  if(temp_data>jump_num)
+  304   3                  {
+  305   4                      temp_jump_point=(uint8)(num1+i);
+  306   4                      break;
+  307   4                  }
+  308   3              }
+  309   2          }
+  310   1          return temp_jump_point;
+  311   1      }
+  312          //-------------------------------------------------------------------------------------------------------
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 6   
+
+             -------------
+  313          // º¯Êý¼ò½é     Á¬½ÓÁ½µã
+  314          // ²ÎÊýËµÃ÷      array_value£ºÊý×éÊ×µØÖ·  num0£ºÆðÊ¼Î»ÖÃ  num1£º½áÊøÎ»ÖÃ
+  315          // ·µ»Ø²ÎÊý      ÎÞ
+  316          // Ê¹ÓÃÊ¾Àý      connect_point(Êý×éÊ×µØÖ·,ÆðÊ¼Î»ÖÃ,½áÊøÎ»ÖÃ);
+  317          // ±¸×¢ÐÅÏ¢
+  318          //-------------------------------------------------------------------------------------------------------
+             -------------
+  319          void connect_point(uint8*array_value,uint8 num0,uint8  num1)
+  320          {
+  321   1          uint8 i;
+  322   1          float point_1=(float)array_value[num0];
+  323   1          float point_2=(float)array_value[num1];
+  324   1          float temp_slope=(point_2-point_1)/(num0-num1);
+  325   1      
+  326   1          for(i=0;i<(num0-num1);i++)
+  327   1          {
+  328   2              array_value[num0-i]=(int8)(temp_slope*i)+array_value[num0];
+  329   2          }
+  330   1      }
+  331          //-------------------------------------------------------------------------------------------------------
+             -------------
+  332          // º¯Êý¼ò½é     »ñÈ¡²Î¿¼µã
+  333          // ²ÎÊýËµÃ÷      image£ºÊäÈëÍ¼ÏñÊ×µØÖ·
+  334          // ·µ»Ø²ÎÊý      ÎÞ
+  335          // Ê¹ÓÃÊ¾Àý      get_reference_point(ÊäÈëÍ¼ÏñÊ×µØÖ·);
+  336          // ±¸×¢ÐÅÏ¢
+  337          //-------------------------------------------------------------------------------------------------------
+             -------------
+  338          void get_reference_point(const uint8*image)
+  339          {
+  340   1          int i;
+  341   1          uint8 *p=(uint8 *)&image[(SEARCH_IMAGE_H-REFRENCEROW)*SEARCH_IMAGE_W];
+  342   1          uint16 temp=0;
+  343   1          uint32 temp1=0;
+  344   1          temp=REFRENCEROW*SEARCH_IMAGE_W;
+  345   1          for(i=0;(uint16)i<temp;i++)
+  346   1          {
+  347   2              temp1+=*(p+i);
+  348   2          }
+  349   1          reference_point=(uint8)(temp1/temp);
+  350   1          
+  351   1          if(reference_point<=BLACKPOINT)//Í£³µÌõ¼þ
+  352   1          {stop++;}
+  353   1          white_max_point=(uint8)clip(reference_point*WHITMAXMUL/10, BLACKPOINT, 255);//¶¯Ì¬°×µã×î´óÖµ
+  354   1          white_min_point=(uint8)clip(reference_point*WHITMINMUL/10, BLACKPOINT, 255);//¶¯Ì¬°×µã×îÐ¡Öµ
+  355   1      }
+  356          //-------------------------------------------------------------------------------------------------------
+             -----------------
+  357          // º¯Êý¼ò½é     »ñÈ¡²Î¿¼ÁÐ
+  358          // ²ÎÊýËµÃ÷      image£ºÊäÈëÍ¼ÏñÊ×µØÖ·
+  359          // ·µ»Ø²ÎÊý      ÎÞ
+  360          // Ê¹ÓÃÊ¾Àý      get_reference_line(ÊäÈëÍ¼ÏñÊ×µØÖ·);
+  361          // ±¸×¢ÐÅÏ¢
+  362          //-------------------------------------------------------------------------------------------------------
+             -----------------
+  363          void get_reference_line(const uint8*image)
+  364          {
+  365   1          int i,j;
+  366   1          int col,row;
+  367   1          uint8 row_start=SEARCH_IMAGE_H-1;//Ã¿Ò»ÁÐÆðÊ¼Ñ°ÕÒÐÐ
+  368   1          uint8 col_start=clip(reference_col-10*CONTRASTOFFSET,1,SEARCH_IMAGE_W-1);
+  369   1          uint8 col_end=clip(reference_col+10*CONTRASTOFFSET,1,SEARCH_IMAGE_W-1);
+  370   1        
+  371   1          int16 temp1=0,temp2=0,temp3=0;
+  372   1          for(col=0;col<SEARCH_IMAGE_W;col++)   
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 7   
+
+  373   1          {
+  374   2              remote_distance[col]=SEARCH_IMAGE_H-1;//Êý¾ÝÇå³ý»¹Ô­×î½ü¶Ë
+  375   2          }
+  376   1      
+  377   1          for(col=col_start;col<col_end;col+=CONTRASTOFFSET)
+  378   1          {
+  379   2      //        row_start=remote_distance[col-CONTRASTOFFSET]+REFERENCE_COL_SET;
+  380   2      //        row_start=clip(row_start,STOPROW,SEARCH_IMAGE_H-1);//ÆðÊ¼ÐÐ¸üÐÂ
+  381   2              for(row=row_start;row>REFRENCEROW;row-=CONTRASTOFFSET)
+  382   2              {
+  383   3                  temp1=*(image+row*SEARCH_IMAGE_W+col);
+  384   3                  temp2=*(image+(row-CONTRASTOFFSET)*SEARCH_IMAGE_W+col);
+  385   3                  if(temp2>white_max_point)
+  386   3                  {
+  387   4                      continue;
+  388   4                  }
+  389   3                  if(temp1<white_min_point)
+  390   3                  {
+  391   4                      remote_distance[col]=(uint8)row;
+  392   4                      break;
+  393   4                  }
+  394   3                  temp3=(temp1-temp2)*200/(temp1+temp2);
+  395   3                  if(temp3>reference_contrast_ratio||row==STOPROW)
+  396   3                  {
+  397   4                      remote_distance[col]=(uint8)row;
+  398   4                      break;
+  399   4                  }
+  400   3      //            ips200_draw_point(col,row,RGB565_GREEN);//ËÑÏßÏÔÊ¾
+  401   3              }
+  402   2          }
+  403   1      
+  404   1          reference_col=find_extreme_value(remote_distance,10,SEARCH_IMAGE_W-10,0);//»ñÈ¡²Î¿¼ÁÐ+CONTRASTOFFSET
+  405   1          reference_col=(uint8)clip(reference_col,1,SEARCH_IMAGE_W-2);
+  406   1            
+  407   1      
+  408   1          //Èç¹û´¦ÓÚÔ²»·×´Ì¬,Ç¿ÖÆ½«²Î¿¼ÁÐ¹Ì¶¨ÔÚÓÒ±ß
+  409   1          if(yuan.state==3)//||yuanhuai==4
+  410   1          {
+  411   2              reference_col=100;
+  412   2              for(i=0;i<SEARCH_IMAGE_H;i++)
+  413   2              {
+  414   3                  reference_col_line[i]=reference_col;
+  415   3              }
+  416   2          }else
+  417   1          {
+  418   2              for(i=0;i<SEARCH_IMAGE_H;i++)
+  419   2              {
+  420   3                  reference_col_line[i]=reference_col;
+  421   3              }
+  422   2          }
+  423   1      }
+*** WARNING C47 IN LINE 365 OF ..\code\image.c: 'j': unreferenced local variable
+  424          //-------------------------------------------------------------------------------------------------------
+             -------------
+  425          // º¯Êý¼ò½é     ËÑÏßº¯Êý
+  426          // ²ÎÊýËµÃ÷      image£ºÊäÈëÍ¼ÏñÊ×µØÖ·
+  427          // ·µ»Ø²ÎÊý      ÎÞ
+  428          // Ê¹ÓÃÊ¾Àý      search_line(ÊäÈëÍ¼ÏñÊ×µØÖ·);
+  429          // ±¸×¢ÐÅÏ¢
+  430          //-------------------------------------------------------------------------------------------------------
+             -------------
+  431          
+  432          void search_line(const uint8*image)
+  433          {
+  434   1          uint8 *p=(uint8 *)image[0];//ÊäÈëÍ¼ÏñÊ×µØÖ·
+  435   1          uint8  row_max=SEARCH_IMAGE_H-1;//ËÑË÷ÐÐ·¶Î§
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 8   
+
+  436   1          uint8  row_min=STOPROW;//ËÑË÷ÐÐ·¶Î§remote_distance[reference_point]
+  437   1          uint8  col_max=SEARCH_IMAGE_W-CONTRASTOFFSET;//ËÑË÷ÁÐ·¶Î§
+  438   1          uint8  col_min=CONTRASTOFFSET;//ËÑË÷ÁÐ·¶Î§ 
+  439   1          int16 leftstartcol=reference_col;//ËÑË÷×óÆðÊ¼ÁÐ
+  440   1          int16 rightstartcol=reference_col;//ËÑË÷ÓÒÆðÊ¼ÁÐ
+  441   1          int16 leftendcol=col_min;//×óÖÕÖ¹±ß½çÁÐ
+  442   1          int16 rightendcol=SEARCH_IMAGE_W-CONTRASTOFFSET;//ÓÒÖÕÖ¹±ß½çÁÐ
+  443   1          uint8 search_time=0;//µ¥´ÎËÑË÷´ÎÊý
+  444   1          uint8 resolution =RESOLUTION;//ËÑÏß·Ö±æÂÊ
+  445   1          uint8 temp1=0,temp2=0;//ÁÙÊ±±äÁ¿´æ´¢Í¼ÏñÊý¾Ý
+  446   1          int temp3=0;//ÁÙÊ±±äÁ¿´æ´¢¶Ô±È¶È
+  447   1          int leftstop=0,rightstop=0,stoppoint=0;//ËÑÏß×ÔËø±äÁ¿   
+  448   1          int col,row;
+  449   1          loss_L=0;//¶ªÏß´ÎÊýÇåÁã
+  450   1          loss_R=0;//¶ªÏß´ÎÊýÇåÁã
+  451   1          for(row=row_max;row>=row_min;row--)
+  452   1          {
+  453   2              L_edge_line[row]=col_min-CONTRASTOFFSET;//Êý¾ÝÇå³ý»¹Ô­×ó±ßÏßµã×ø±ê
+  454   2              R_edge_line[row]=col_max+CONTRASTOFFSET;//Êý¾ÝÇå³ý»¹Ô­ÓÒ±ß       
+  455   2          }
+  456   1          for(row=row_max;row>=row_min;row--)
+  457   1          {
+  458   2              p=(uint8 *)&image[row*SEARCH_IMAGE_W];//µ±Ç°ÐÐÊ×µØÖ·
+  459   2              if(!leftstop)
+  460   2              {
+  461   3                  search_time=2;
+  462   3                  do
+  463   3                  {
+  464   4                      if(search_time==1)
+  465   4                      {
+  466   5                         leftstartcol=reference_col;
+  467   5                         leftendcol=col_min;
+  468   5                          resolution =LOSS_RESOLUTION;//¸ü¸Ä¶ªÏßÊ±ËÑÏß·Ö±æÂÊ
+  469   5                        
+  470   5                      }
+  471   4                      search_time--;
+  472   4                      //±éÀúÒ»ÐÐÖÐËùÓÐÁÐËÑ±ßÔµ
+  473   4                      for(col=leftstartcol;col>=leftendcol+resolution;col-=resolution)
+  474   4                      {
+  475   5                          temp1=*(p+col);//µ±Ç°µã
+  476   5                          temp2=*(p+col-CONTRASTOFFSET);//»ñÈ¡¶Ô±Èµã
+  477   5                          
+  478   5                          if(temp1<white_min_point&&col==leftstartcol&&leftstartcol==reference_col)
+  479   5                          {
+  480   6                              leftstop=1;//Èç¹ûÆðÊ¼µã¾ÍÊÇºÚµã£¬Ö±½ÓËø¶¨±ß½ç£¬·ÀÖ¹²Î¿¼ÁÐÔÚÂ·¾¶±ß½çÉÏÊ±ËÑÏßÊ§°Ü   
+             -                                
+  481   6                              for(stoppoint=row;stoppoint>=STOPROW;stoppoint--)
+  482   6                              {
+  483   7                                  L_edge_line[stoppoint]=col_min;                          
+  484   7                              }
+  485   6                              
+  486   6                              search_time=0;//Í£Ö¹ËÑÏß
+  487   6                              break;
+  488   6                          }
+  489   5                          if(col-CONTRASTOFFSET<=LOSS_COL_L)//¶Ô±Èµã³¬³öÖÐÖ¹ÁÐ£¬³õ´ÎÈÏÎª¶ªÏß
+  490   5                          {                 
+  491   6                            if(search_time==0)//µÚ¶þ´ÎËÑÏßÒÀÈ»¶ªÏß
+  492   6                            {
+  493   7                                loss_L++;//¶ªÏß¼ÆÊý
+  494   7                                leftstartcol=(uint8)clip(col+SEARCHRANGE,col,col_max);//ÏÂÒ»ÐÐÆðÊ¼ÁÐ¸üÐÂ
+  495   7                                leftendcol=(uint8)clip(col-SEARCHRANGE,col_min,col);//ÏÂÒ»ÐÐÖÕÖ¹ÁÐ¸üÐÂ
+  496   7                              }
+  497   6                            break;                      
+  498   6                          }
+  499   5                          if(temp1<white_min_point)//||col-CONTRASTOFFSET<=leftendcol
+  500   5                          {
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 9   
+
+  501   6                              L_edge_line[row]=(uint8)col;
+  502   6                             
+  503   6                              break;
+  504   6                          }
+  505   5                          if(temp2>white_max_point)
+  506   5                          {
+  507   6                              continue;
+  508   6                          }
+  509   5                          temp3=(temp1-temp2)*200/(temp1+temp2);//¶Ô±È¶È¼ÆËã
+  510   5                          
+  511   5                          if(temp3>reference_contrast_ratio||col==col_min)
+  512   5                          {
+  513   6                              L_edge_line[row]=(uint8)(col-CONTRASTOFFSET);//±ß½çµã×ø±ê¸³Öµ
+  514   6                            
+  515   6                              leftstartcol=(uint8)clip(col+SEARCHRANGE,col,col_max);//ÏÂÒ»ÐÐÆðÊ¼ÁÐ¸üÐÂ
+  516   6                              leftendcol=(uint8)clip(col-SEARCHRANGE,col_min,col);//ÏÂÒ»ÐÐÖÕÖ¹ÁÐ¸üÐÂ
+  517   6                              search_time=0;//Í£Ö¹ËÑÏß
+  518   6                              break;
+  519   6                          }
+  520   5                          
+  521   5      //                    ips200_draw_point(col,row,RGB565_GREEN);//ËÑÏßÏÔÊ¾
+  522   5                        
+  523   5                      }
+  524   4                      /* code */
+  525   4                      
+  526   4                  } while (search_time);
+  527   3                  resolution =RESOLUTION;//Ã¿Ò»ÐÐ·Ö±æÂÊ»¹Ô­           
+  528   3              }
+  529   2              if(!rightstop)
+  530   2              {
+  531   3                  search_time=2;
+  532   3                  do
+  533   3                  {
+  534   4                      if(search_time==1)
+  535   4                      {
+  536   5                         rightstartcol=reference_col;
+  537   5                         rightendcol=col_max;
+  538   5                         resolution =LOSS_RESOLUTION;//¸ü¸Ä¶ªÏßÊ±ËÑÏß·Ö±æÂÊ
+  539   5                        
+  540   5                      }
+  541   4                      search_time--;                
+  542   4                      for(col=rightstartcol;col<=rightendcol-resolution;col+=resolution)
+  543   4                      {
+  544   5                          temp1=*(p+col);//µ±Ç°µã
+  545   5                          temp2=*(p+col+CONTRASTOFFSET);//»ñÈ¡¶Ô±Èµã
+  546   5                          if(temp1<white_min_point&&col==rightstartcol&&rightstartcol==reference_col)
+  547   5                          {
+  548   6                              rightstop=1;//Èç¹ûÆðÊ¼µã¾ÍÊÇºÚµã£¬Ö±½ÓËø¶¨±ß½ç£¬·ÀÖ¹²Î¿¼ÁÐÔÚÂ·¾¶±ß½çÉÏÊ±ËÑÏßÊ§°Ü
+  549   6                              for(stoppoint=row;stoppoint>=STOPROW;stoppoint--)
+  550   6                              {
+  551   7                                  R_edge_line[stoppoint]=col_max;
+  552   7                      
+  553   7                              }
+  554   6                              
+  555   6                              search_time=0;//Í£Ö¹ËÑÏß
+  556   6                              break;
+  557   6                          }
+  558   5                          
+  559   5                          if(col+CONTRASTOFFSET>=LOSS_COL_R)//¶Ô±Èµã³¬³öÖÐÖ¹ÁÐ£¬³õ´ÎÈÏÎª¶ªÏß
+  560   5                          {                           
+  561   6                            if(search_time==0)//µÚ¶þ´ÎËÑÏßÒÀÈ»¶ªÏß
+  562   6                            {
+  563   7                              loss_R++;//¶ªÏß¼ÆÊý
+  564   7                              rightstartcol=(uint8)clip(col-SEARCHRANGE,col_min,col);//ÏÂÒ»ÐÐÆðÊ¼ÁÐ¸üÐÂ
+  565   7                              rightendcol=(uint8)clip(col+SEARCHRANGE,col,col_max);//ÏÂÒ»ÐÐÖÕÖ¹ÁÐ¸üÐÂ
+  566   7                              
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 10  
+
+  567   7                            }
+  568   6                            break;                      
+  569   6                          }
+  570   5                          
+  571   5                          if(temp1<white_min_point)//µ±Ç°µãÊÇºÚµã
+  572   5                          {
+  573   6                              R_edge_line[row]=(uint8)col;
+  574   6       
+  575   6                              break;
+  576   6                          }                                       
+  577   5                          if(temp2>white_max_point)//¶Ô±ÈµãÊÇ°×µãÖ±½ÓÌø¹ý
+  578   5                          {
+  579   6                              continue;
+  580   6                          }
+  581   5                          temp3=(temp1-temp2)*200/(temp1+temp2);//¶Ô±È¶È¼ÆËã
+  582   5                          
+  583   5                          if(temp3>reference_contrast_ratio||col==col_max)
+  584   5                          {
+  585   6                              R_edge_line[row]=(uint8)(col+CONTRASTOFFSET);//±ß½çµã×ø±ê¸³Öµ
+  586   6                              rightstartcol=(uint8)clip(col-SEARCHRANGE,col_min,col);//ÏÂÒ»ÐÐÆðÊ¼ÁÐ¸üÐÂ
+  587   6                              rightendcol=(uint8)clip(col+SEARCHRANGE,col,col_max);//ÏÂÒ»ÐÐÖÕÖ¹ÁÐ¸üÐÂ
+  588   6                              search_time=0;//Í£Ö¹ËÑÏß
+  589   6                              break;
+  590   6                            
+  591   6                          }
+  592   5      //                    ips200_draw_point(col,row,RGB565_GREEN);//ËÑÏßÏÔÊ¾
+  593   5      
+  594   5                      }
+  595   4                      /* code */
+  596   4                      
+  597   4                  } while (search_time);
+  598   3                    resolution =RESOLUTION;//Ã¿Ò»ÐÐ·Ö±æÂÊ»¹Ô­
+  599   3              }
+  600   2              
+  601   2          }
+  602   1      
+  603   1      }
+  604          
+  605          uint8 cross_flag=0;//Ê®×Ö±êÖ¾Î»
+  606          //-------------------------------------------------------------------------------------------------------
+             -------------
+  607          // º¯Êý¼ò½é     Ê®×Ö²¹Ïßº¯Êý
+  608          // ²ÎÊýËµÃ÷      ÎÞ
+  609          // ·µ»Ø²ÎÊý      ÎÞ
+  610          // Ê¹ÓÃÊ¾Àý      cross_analysis();
+  611          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬·ÖÎöÊÇ·ñ³öÏÖÊ®×ÖÂ·¿Ú£¬²¢¶ÔÊ®×ÖÂ·¿Ú±ß½ç½øÐÐÐÞÕý
+  612          //-------------------------------------------------------------------------------------------------------
+             -------------
+  613          void cross_analysis(void)
+  614          {
+  615   1          int i;
+  616   1          uint32 track_width=0;
+  617   1          uint8 start_point;
+  618   1          uint8 end_point;
+  619   1          uint8* L=&L_edge_line[0];
+  620   1          uint8* R=&R_edge_line[0];
+  621   1          for(i=(MT9V03X_H*2/3);i>(MT9V03X_H/3);i--)
+  622   1          {
+  623   2              track_width+=(*(R+i)-*(L+i));      
+  624   2          }
+  625   1      
+  626   1          if(track_width>(MT9V03X_W*(MT9V03X_H*4/15)))
+  627   1          {
+  628   2              cross_flag=1;
+  629   2          }
+  630   1      
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 11  
+
+  631   1          if(cross_flag==1)
+  632   1          {
+  633   2              start_point=find_jump_point(L_edge_line,MT9V03X_H-5,10,30,1)+2;//Ñ°ÕÒ×ó±ß½çÌø±äµã
+  634   2              end_point=find_jump_point(L_edge_line,MT9V03X_H-5,30,30,0)-2;//Ñ°ÕÒ×ó±ß½çÌø±äµã·´Ïò
+  635   2              connect_point(L_edge_line,start_point,end_point);
+  636   2      
+  637   2              start_point=find_jump_point(R_edge_line,MT9V03X_H-5,10,30,1)+2;//Ñ°ÕÒÓÒ±ß½çÌø±äµã
+  638   2              end_point=find_jump_point(R_edge_line,MT9V03X_H-5,30,30,0)-2;//Ñ°ÕÒÓÒ±ß½çÌø±äµã
+  639   2              connect_point(R_edge_line,start_point,end_point);
+  640   2              if(track_width<(MT9V03X_W*(MT9V03X_H*3/15)))
+  641   2              {
+  642   3                  cross_flag=0;
+  643   3              }
+  644   2          }
+  645   1      }
+  646          
+  647          
+  648          
+  649          
+  650          //Ô²»·×´Ì¬»úÏà¹Ø±äÁ¿
+  651          #define gray_buchang 0.2    //0.2
+  652          RingControl yuan={0};
+  653          
+  654          
+  655          //
+  656          //int16 w=0,jiaodu=0;
+  657          //-------------------------------------------------------------------------------------------------------
+             -------------
+  658          // º¯Êý¼ò½é     ÓÒÔ²»·×´Ì¬»ú
+  659          // ²ÎÊýËµÃ÷      bin_image£º¶þÖµÍ¼ÏñÊ×µØÖ·  l_border£º×ó±ß½çÊý×éÊ×µØÖ·  r_border£ºÓÒ±ß½çÊý×éÊ×µØÖ·  total
+             -_num_l£º×ó±ß½çµãÊýÁ¿  total_num_r£ºÓÒ±ß½çµãÊýÁ¿  dir_l£º×ó±ß½ç·½ÏòÊý×éÊ×µØÖ·  dir_r£ºÓÒ±ß½ç·½ÏòÊý×éÊ×µØÖ·  points_l£º×ó±
+             -ß½çµã×ø±êÊý×éÊ×µØÖ·  points_r£ºÓÒ±ß½çµã×ø±êÊý×éÊ×µØÖ·
+  660          // ·µ»Ø²ÎÊý      ÎÞ
+  661          // Ê¹ÓÃÊ¾Àý      Yuan_Huan1(ÊäÈë¶þÖµÍ¼ÏñÊ×µØÖ·,ÊäÈë×ó±ß½çÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½çÊý×éÊ×µØÖ·,ÊäÈë×ó±ß½çµãÊýÁ¿
+             -,ÊäÈëÓÒ±ß½çµãÊýÁ¿,ÊäÈë×ó±ß½ç·½ÏòÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½ç·½ÏòÊý×éÊ×µØÖ·,ÊäÈë×ó±ß½çµã×ø±êÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½çµã×ø±êÊý×éÊ×µØÖ
+             -·);
+  662          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬·ÖÎöÊÇ·ñ½øÈëÔ²»·£¬²¢¼ÇÂ¼
+  663          //              Ô²»·×´Ì¬£¬Ô²»·Aµã×ø±ê£¬Ô²»·Pµã×ø±ê£¬Ô²»·Ð±ÂÊµÈÐÅÏ¢£¬ÎªºóÐøÔ²»·¿ØÖÆÌá¹©Êý¾ÝÖ§³Ö
+  664          //-------------------------------------------------------------------------------------------------------
+             -------------
+  665          void Yuan_Huan1(uint8 (*bin_image)[MT9V03X_W],uint8 *l_border, uint8 *r_border, uint16 total_num_l, uint1
+             -6 total_num_r)
+  666          {
+  667   1          uint8 i;
+  668   1          uint8 falg=0; //±ß½çÁ¬Ðø±êÖ¾Î» 
+  669   1          uint8 P_y_hig=0;
+  670   1          uint8 border_min=0,border_max=188;
+  671   1          float slope_rate = 0, intercept = 0;
+  672   1      
+  673   1          switch (yuan.state)
+  674   1          {
+  675   2            case 0:
+  676   2            {
+  677   3              falg=find_jump_point(l_border, MT9V03X_H-5, 15, 6, 1)+2;//×ó±ß½çÁ¬ÐøÐÔ
+  678   3              yuan.A_y=find_jump_point(r_border, MT9V03X_H-5, 35, 25, 1)+2;//Ñ°ÕÒAµãÌø±äµã
+  679   3              P_y_hig=find_jump_point(r_border, 35, 15, 25, 0)+5;//Ñ°ÕÒPµãËÑË÷ÖÕµã
+  680   3              yuan.P_y=find_extreme_value(r_border,yuan.A_y-5,P_y_hig,0);//´ÓA_yµãÏòÉÏ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  681   3              //ÅÐ¶Ï½øÈë×´Ì¬1£¬Ö»ÓÐÔÚAµãÏÂ·½²ÅÓÐÒâÒå£¬ÇÒPµãÓëAµãµÄ¾àÀë²»ÄÜÌ«½ü£¨ÖÁÉÙ10ÏñËØ£©£¬AµãÒ²²»ÄÜÌ«¿¿ÉÏ£¨
+             -ÖÁÉÙ55ÐÐ£©£¬ÒÔÃâÎó¼ì
+  682   3              if(loss_L<=55&&falg>=115&&ERR<50&&l_border[STOPROW+8]<=135
+  683   3                &&l_border[STOPROW+8]>=20&&yuan.P_y&&yuan.A_y-yuan.P_y>=25&&yuan.A_y>=40
+  684   3                &&yuan.A_y<=115)//Îó²î±È½ÏÐ¡
+  685   3              {   
+  686   4                  yuan.state=1;                   
+  687   4              }
+  688   3              yuan.last_P_y=yuan.P_y;
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 12  
+
+  689   3            }
+  690   2            break;
+  691   2            
+  692   2            case 1:
+  693   2            {
+  694   3              //±éÀúÕÒA£¬Pµã
+  695   3                     yuan.A_y=find_jump_point(r_border, MT9V03X_H-5, 35, 25, 1)+2;//Ñ°ÕÒAµãÌø±äµã
+  696   3                      yuan.P_y=find_extreme_value(r_border,yuan.A_y-5,yuan.last_P_y,0);//´ÓA_yµãÏòÉÏµ½ÉÏÒ»´ÎPµã
+             -Î»ÖÃ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  697   3              if(r_border[(int16)yuan.P_y]>=160)
+  698   3              {
+  699   4                if(r_border[(int16)yuan.last_P_y]<=160) r_border[(int16)yuan.P_y]=r_border[(int16)yuan.last_P_y];
+  700   4                else r_border[(int16)yuan.P_y]=110;
+  701   4              }
+  702   3              if(yuan.P_y<=110&&yuan.A_y>=116)//³ÖÐø¶ªÊ§Aµã£¬½øÈë×´Ì¬2
+  703   3              {
+  704   4                  yuan.state=2; 
+  705   4                  yuan.time=0;
+  706   4              }
+  707   3              
+  708   3              yuan.last_P_y=yuan.P_y;
+  709   3              yuan.time++;
+  710   3            }
+  711   2                  break;
+  712   2      
+  713   2                  case 2:
+  714   2                  {
+  715   3                       yuan.V_y=find_jump_point(r_border, MT9V03X_H-60, 20, 30, 0)-2;
+  716   3                     yuan.P_y=find_extreme_value(r_border,SEARCH_IMAGE_H-5,yuan.last_P_y,0);//´ÓA_yµãÏòÉÏµ½ÉÏÒ»
+             -´ÎPµãÎ»ÖÃ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  717   3              if(yuan.V_y<=100&&yuan.V_y>=35&&yuan.P_y>=95&&yuan.P_y-yuan.V_y>=25)
+  718   3                      {
+  719   4                          yuan.state=3;
+  720   4                          yuan.gray_flag=1;
+  721   4                          yuan.gray_Z=0;
+  722   4                        yuan.time=0;
+  723   4                        yuan.last_V_y=yuan.V_y;
+  724   4                      }//ÅÐ¶Ï½øÈë×´Ì¬3
+  725   3                      yuan.last_P_y=yuan.P_y; 
+  726   3                      yuan.time++;
+  727   3                  }
+  728   2                  break;
+  729   2      
+  730   2                  case 3:
+  731   2                  {
+  732   3                      if(yuan.last_V_y==0)
+  733   3                      {yuan.V_y=find_jump_point(r_border, MT9V03X_H-60, 20, 30, 0)-2;}
+  734   3                      else{yuan.V_y=yuan.last_V_y;}
+  735   3                      yuan.V_y=clip(yuan.V_y,1,SEARCH_IMAGE_H-60);
+  736   3                      yuan.last_V_y=yuan.V_y;
+  737   3                      yuan.time++;
+  738   3                      
+  739   3                     if(yuan.gray_Z>=40)
+  740   3                      {
+  741   4                          yuan.gray_Z=0;//½Ç¶È»ý·ÖÇåÁã
+  742   4                          yuan.state=4;
+  743   4                          yuan.time=0;
+  744   4                      }   
+  745   3                  }
+  746   2                  break;
+  747   2      
+  748   2                  case 4:
+  749   2                  {
+  750   3                      if(yuan.gray_Z>=185)
+  751   3                      {
+  752   4                          yuan.gray_Z=0;//½Ç¶È»ý·ÖÇåÁã
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 13  
+
+  753   4                         yuan.state=5;
+  754   4                        yuan.time=0;
+  755   4                      }
+  756   3                      yuan.time++;
+  757   3                  }
+  758   2                  break;
+  759   2      
+  760   2                  case 5:
+  761   2                  {
+  762   3                      if(yuan.gray_Z>=65)
+  763   3                      {
+  764   4                          yuan.state=6;
+  765   4                          yuan.V_y=0;
+  766   4                        yuan.time=0;
+  767   4                      }
+  768   3                      yuan.time++;
+  769   3                  }
+  770   2                  break;
+  771   2      
+  772   2                  case 6:
+  773   2                  {
+  774   3                       yuan.V_y=find_jump_point(r_border, MT9V03X_H-20, 25, 30, 0)-2;
+  775   3                      if(yuan.V_y>=70||r_border[SEARCH_IMAGE_H-30]<=180)
+  776   3                      {
+  777   4                          yuan.state=0;
+  778   4                          yuan.time=0;
+  779   4                      }
+  780   3                      yuan.time++;
+  781   3                  }
+  782   2                  break;
+  783   2      
+  784   2      
+  785   2          }
+  786   1          yuan.last_P_y=yuan.P_y;
+  787   1              yuan.last_P_x=yuan.P_x;
+  788   1          
+  789   1                      //µ÷ÊÔÏÔÊ¾
+  790   1                  if(Model==1)
+  791   1                  {
+  792   2                    ips200_show_int16(50,160,yuan.A_y);
+  793   2                    ips200_show_uint8(50,180,yuan.P_y);ips200_show_string(0,180,"P_y");
+  794   2                    ips200_show_uint8(70,180,yuan.last_P_y);
+  795   2                    ips200_show_uint8(50,200,yuan.V_y);
+  796   2      //           ips200_show_uint8(0,220,gray_Z);
+  797   2                    ips200_show_uint8(0,220,yuan.state);
+  798   2            //      ips200_show_uint8(50,80,V_x);
+  799   2      //      `       ips200_show_uint8(50,80,P_x);
+  800   2            
+  801   2                  }
+  802   1              //×´Ì¬·´Ó¦
+  803   1              switch (yuan.state)
+  804   1              {
+  805   2                  case 1:
+  806   2                  {
+  807   3                    connect_point(r_border,yuan.A_y, yuan.P_y);//Á¬½ÓPµãºÍAµã£¬²¹È«Ô²»·±ß½ç
+  808   3                    if(yuan.time>=35)
+  809   3                    {yuan.state=0;yuan.time=0;}
+  810   3                  }
+  811   2                  break;
+  812   2                    
+  813   2                  case 2:
+  814   2                  {
+  815   3                      if(yuan.P_y<SEARCH_IMAGE_H-5)
+  816   3                    {
+  817   4                      connect_point(r_border,  SEARCH_IMAGE_H-5, yuan.P_y); 
+  818   4                    }
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 14  
+
+  819   3                    if(yuan.time>=35)
+  820   3                    {yuan.state=0;yuan.time=0;}
+  821   3                  }
+  822   2                  break;
+  823   2      
+  824   2                  case 3:
+  825   2                  {
+  826   3                    if(yuan.last_V_x==0)
+  827   3                    {yuan.V_x=r_border[(uint16)yuan.V_y]-2;}
+  828   3                    else{yuan.V_x=yuan.last_V_x;} 
+  829   3                    yuan.V_x=clip(yuan.V_x,SEARCH_IMAGE_W/2,(SEARCH_IMAGE_W*5)/6);          
+  830   3                    if(yuan.V_y<=110)
+  831   3                    {
+  832   4                    slope_rate=(yuan.V_y-(SEARCH_IMAGE_H-15))/(yuan.V_x-5);//¼ÆËãÐ±ÂÊ(ÓÒ)
+  833   4                    intercept=(yuan.V_x-slope_rate*yuan.V_y);
+  834   4                    for (i = yuan.V_y; i < (SEARCH_IMAGE_H-20); i++)
+  835   4                    {
+  836   5                      l_border[i] = (float)(slope_rate * (i)+intercept);//y=kx+b
+  837   5                      l_border[i] = (float)clip(l_border[i], border_min, border_max);//ÏÞ·ù
+  838   5                    }
+  839   4                         
+  840   4                    }
+  841   3                    yuan.last_V_x=yuan.V_x;
+  842   3                    if(yuan.time>=35)
+  843   3                    {yuan.state=0;yuan.time=0;}
+  844   3                  }
+  845   2                  break;
+  846   2      
+  847   2                  case 4:
+  848   2                  {
+  849   3                    if(yuan.time>=200)
+  850   3                    {yuan.state=0;yuan.time=0;}
+  851   3                  }
+  852   2                  break;
+  853   2      
+  854   2                  case 5:
+  855   2                  {
+  856   3                      for(i=STOPROW+10;i<=SEARCH_IMAGE_H-20-1;i++)
+  857   3                      {
+  858   4                          l_border[i]=130-i;
+  859   4                      }
+  860   3                      if(yuan.time>=25)
+  861   3                      {yuan.state=0;yuan.time=0;}
+  862   3                  }
+  863   2                  break;
+  864   2      
+  865   2                  case 6:
+  866   2                  {              
+  867   3                      connect_point(r_border,  SEARCH_IMAGE_H-5, yuan.V_y);
+  868   3                      if(yuan.time>=28)
+  869   3                      {yuan.state=0;yuan.time=0;}
+  870   3                  }
+  871   2              } 
+  872   1      }
+*** WARNING C47 IN LINE 665 OF ..\code\image.c: 'bin_image': unreferenced parameter
+*** WARNING C47 IN LINE 665 OF ..\code\image.c: 'total_num_l': unreferenced parameter
+*** WARNING C47 IN LINE 665 OF ..\code\image.c: 'total_num_r': unreferenced parameter
+  873          
+  874          RingControl yuan1={0};
+  875          //-------------------------------------------------------------------------------------------------------
+             -------------
+  876          // º¯Êý¼ò½é     ×óÔ²»·×´Ì¬»ú
+  877          // ²ÎÊýËµÃ÷      bin_image£º¶þÖµÍ¼ÏñÊ×µØÖ·  l_border£º×ó±ß½çÊý×éÊ×µØÖ·  r_border£ºÓÒ±ß½çÊý×éÊ×µØÖ·  total
+             -_num_l£º×ó±ß½çµãÊýÁ¿  total_num_r£ºÓÒ±ß½çµãÊýÁ¿  dir_l£º×ó±ß½ç·½ÏòÊý×éÊ×µØÖ·  dir_r£ºÓÒ±ß½ç·½ÏòÊý×éÊ×µØÖ·  points_l£º×ó±
+             -ß½çµã×ø±êÊý×éÊ×µØÖ·  points_r£ºÓÒ±ß½çµã×ø±êÊý×éÊ×µØÖ·
+  878          // ·µ»Ø²ÎÊý      ÎÞ
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 15  
+
+  879          // Ê¹ÓÃÊ¾Àý      Yuan_Huan1(ÊäÈë¶þÖµÍ¼ÏñÊ×µØÖ·,ÊäÈë×ó±ß½çÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½çÊý×éÊ×µØÖ·,ÊäÈë×ó±ß½çµãÊýÁ¿
+             -,ÊäÈëÓÒ±ß½çµãÊýÁ¿,ÊäÈë×ó±ß½ç·½ÏòÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½ç·½ÏòÊý×éÊ×µØÖ·,ÊäÈë×ó±ß½çµã×ø±êÊý×éÊ×µØÖ·,ÊäÈëÓÒ±ß½çµã×ø±êÊý×éÊ×µØÖ
+             -·);
+  880          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬·ÖÎöÊÇ·ñ½øÈëÔ²»·£¬²¢¼ÇÂ¼
+  881          //              Ô²»·×´Ì¬£¬Ô²»·Aµã×ø±ê£¬Ô²»·Pµã×ø±ê£¬Ô²»·Ð±ÂÊµÈÐÅÏ¢£¬ÎªºóÐøÔ²»·¿ØÖÆÌá¹©Êý¾ÝÖ§³Ö
+  882          //-------------------------------------------------------------------------------------------------------
+             -------------
+  883          void Yuan_Huan2(uint8 (*bin_image)[MT9V03X_W],uint8 *l_border, uint8 *r_border, uint16 total_num_l, uint1
+             -6 total_num_r)
+  884          {
+  885   1             uint8 i;
+  886   1      //    float A_y=0;,j
+  887   1      //    float   A_x=0;
+  888   1      //    float P_y=0;
+  889   1      //    float P_x=0;
+  890   1      //    float V_y=0;
+  891   1      //    float V_x=0;
+  892   1      //        uint8 zuo_jizhi;
+  893   1          uint8 falg=0; //±ß½çÁ¬Ðø±êÖ¾Î»
+  894   1                  
+  895   1      //    uint16 start, end;//Ð±ÂÊ¼ÆËãÆðµãºÍÖÕµã
+  896   1              
+  897   1          uint8 border_min=0,border_max=188;
+  898   1          float slope_rate = 0, intercept = 0;
+  899   1      
+  900   1          switch (yuan.state)
+  901   1          {
+  902   2            case 0:
+  903   2            {
+  904   3              falg=find_jump_point(r_border, MT9V03X_H-5, 15, 6, 1)+2;//ÓÒ±ß½çÁ¬ÐøÐÔ
+  905   3      //        zuo_jizhi=find_extreme_value(l_border,MT9V03X_H-10,STOPROW+20,0);&&falg>=110
+  906   3              yuan1.A_y=find_jump_point(l_border, MT9V03X_H-10, 35, 25, 1)+2;//Ñ°ÕÒAµãÌø±äµã
+  907   3              yuan1.P_y=find_extreme_value(l_border,yuan1.A_y-5,20,1);//´ÓA_yµãÏòÉÏ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  908   3      //        ips200_show_uint8(0,240,falg);
+  909   3      //        ips200_show_uint8(0,260,loss_L);
+  910   3              //ÅÐ¶Ï½øÈë×´Ì¬1£¬Ö»ÓÐÔÚAµãÏÂ·½²ÅÓÐÒâÒå£¬ÇÒPµãÓëAµãµÄ¾àÀë²»ÄÜÌ«½ü£¨ÖÁÉÙ10ÏñËØ£©£¬AµãÒ²²»ÄÜÌ«¿¿ÉÏ£¨
+             -ÖÁÉÙ55ÐÐ£©£¬ÒÔÃâÎó¼ì
+  911   3              if(loss_R<=10&&falg>=115&&ERR<50&&yuan1.P_y
+  912   3                &&yuan1.A_y-yuan1.P_y>=30&&yuan1.A_y>=45&&yuan1.A_y<=110)//Îó²î±È½ÏÐ¡ &&r_border[STOPROW+8]<=100 &&r
+             -_border[STOPROW+8]>=40
+  913   3              {   
+  914   4                  yuan1.state=1;                    
+  915   4              }
+  916   3              yuan1.last_P_y=yuan1.P_y;
+  917   3            }
+  918   2            break;
+  919   2            
+  920   2            case 1:
+  921   2            {
+  922   3              //±éÀúÕÒA£¬Pµã
+  923   3                     yuan1.A_y=find_jump_point(l_border, MT9V03X_H-5, 35, 25, 1)+2;//Ñ°ÕÒAµãÌø±äµã
+  924   3                      yuan1.P_y=find_extreme_value(l_border,yuan1.A_y-5,yuan1.last_P_y,1);//´ÓA_yµãÏòÉÏµ½ÉÏÒ»´Î
+             -PµãÎ»ÖÃ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  925   3      //        if(l_border[(int16)yuan.P_y]>=30)
+  926   3      //        {
+  927   3      //          if(l_border[(int16)yuan.last_P_y]>=30)  l_border[(int16)yuan.P_y]=l_border[(int16)yuan.last_P_y];
+  928   3      //          else l_border[(int16)yuan.P_y]=80;
+  929   3      //        }
+  930   3      
+  931   3              if(yuan1.P_y<=110&&yuan1.A_y>=110)//³ÖÐø¶ªÊ§Aµã£¬½øÈë×´Ì¬2
+  932   3              {
+  933   4                  yuan1.state=2;  
+  934   4                  yuan1.time=0;
+  935   4              }
+  936   3              
+  937   3              yuan1.last_P_y=yuan1.P_y;
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 16  
+
+  938   3              yuan1.time++;
+  939   3            }
+  940   2                  break;
+  941   2      
+  942   2                  case 2:
+  943   2                  {
+  944   3                       yuan1.V_y=find_jump_point(l_border, MT9V03X_H-60, 20, 30, 0)-2;
+  945   3                     yuan1.P_y=find_extreme_value(l_border,SEARCH_IMAGE_H-5,yuan1.last_P_y,1);//´ÓA_yµãÏòÉÏµ½ÉÏ
+             -Ò»´ÎPµãÎ»ÖÃ±éÀúÕÒ¼«Ð¡Öµ(pµã)
+  946   3              if(yuan1.V_y<=100&&yuan1.V_y>=25&&yuan1.P_y>=95&&yuan1.P_y-yuan1.V_y>=25)
+  947   3                      {
+  948   4                          yuan1.state=3;
+  949   4                          yuan1.gray_flag=1;
+  950   4                          yuan1.gray_Z=0;
+  951   4                        yuan1.time=0;
+  952   4                        yuan1.last_V_y=yuan1.V_y;
+  953   4                      }//ÅÐ¶Ï½øÈë×´Ì¬3
+  954   3                      yuan1.last_P_y=yuan1.P_y; 
+  955   3                      yuan1.time++;
+  956   3                  }
+  957   2                  break;
+  958   2      
+  959   2                  case 3:
+  960   2                  {
+  961   3                      if(yuan1.last_V_y==0)
+  962   3                      {yuan.V_y=find_jump_point(l_border, MT9V03X_H-60, 20, 30, 0)-2;}
+  963   3                      else{yuan.V_y=yuan1.last_V_y;}
+  964   3                      yuan1.V_y=clip(yuan1.V_y,1,SEARCH_IMAGE_H-60);
+  965   3                      yuan1.last_V_y=yuan1.V_y;
+  966   3                      yuan1.time++;
+  967   3                     if(yuan1.gray_Z<=-40)
+  968   3                      {
+  969   4                          yuan1.gray_Z=0;//½Ç¶È»ý·ÖÇåÁã
+  970   4                          yuan1.state=4;
+  971   4                          yuan1.time=0;
+  972   4                      }   
+  973   3                  }
+  974   2                  break;
+  975   2      
+  976   2                  case 4:
+  977   2                  {
+  978   3                      if(yuan1.gray_Z<=-185)
+  979   3                      {
+  980   4                          yuan1.gray_Z=0;//½Ç¶È»ý·ÖÇåÁã
+  981   4                         yuan1.state=5;
+  982   4                        yuan1.time=0;
+  983   4                      }
+  984   3                      yuan1.time++;
+  985   3                  }
+  986   2                  break;
+  987   2      
+  988   2                  case 5:
+  989   2                  {
+  990   3                      if(yuan1.gray_Z<=-65)
+  991   3                      {
+  992   4                          yuan1.state=6;
+  993   4                          yuan1.V_y=0;
+  994   4                        yuan1.time=0;
+  995   4                      }
+  996   3                      yuan1.time++;
+  997   3                  }
+  998   2                  break;
+  999   2      
+ 1000   2                  case 6:
+ 1001   2                  {
+ 1002   3                       yuan1.V_y=find_jump_point(l_border, MT9V03X_H-20, 25, 30, 0)-2;
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 17  
+
+ 1003   3                      if(yuan1.V_y>=70||l_border[SEARCH_IMAGE_H-30]>=10)
+ 1004   3                      {
+ 1005   4                          yuan1.state=0;
+ 1006   4                          yuan1.time=0;
+ 1007   4                      }
+ 1008   3                      yuan1.time++;
+ 1009   3                  }
+ 1010   2                  break;
+ 1011   2      
+ 1012   2      
+ 1013   2          }
+ 1014   1          yuan1.last_P_y=yuan1.P_y;
+ 1015   1              yuan1.last_P_x=yuan1.P_x;
+ 1016   1      //                          ips200_show_int16(50,160,yuan1.A_y);
+ 1017   1      //              ips200_show_uint8(50,180,yuan1.P_y);
+ 1018   1                      //µ÷ÊÔÏÔÊ¾
+ 1019   1                  if(Model==1)
+ 1020   1                  {
+ 1021   2                    ips200_show_int16(0,160,yuan1.A_y);
+ 1022   2                    ips200_show_uint8(0,180,yuan1.P_y);
+ 1023   2                    ips200_show_uint8(50,180,yuan1.P_x);
+ 1024   2                    ips200_show_uint8(0,200,yuan1.V_y);
+ 1025   2      //           ips200_show_uint8(0,220,gray_Z);
+ 1026   2                    ips200_show_uint8(0,220,yuan1.state);
+ 1027   2            //      ips200_show_uint8(50,80,V_x);
+ 1028   2      //      `       ips200_show_uint8(50,80,P_x);
+ 1029   2            
+ 1030   2                  }
+ 1031   1              //×´Ì¬·´Ó¦
+ 1032   1              switch (yuan1.state)
+ 1033   1              {
+ 1034   2                  case 1:
+ 1035   2                  {
+ 1036   3                    connect_point(l_border,yuan1.A_y, yuan1.P_y);//Á¬½ÓPµãºÍAµã£¬²¹È«Ô²»·±ß½ç
+ 1037   3                    if(yuan1.time>=30)
+ 1038   3                    {yuan1.state=0;yuan1.time=0;}
+ 1039   3                  }
+ 1040   2                  break;
+ 1041   2                    
+ 1042   2                  case 2:
+ 1043   2                  {
+ 1044   3                      if(yuan1.P_y<SEARCH_IMAGE_H-5)
+ 1045   3                    {
+ 1046   4                      connect_point(l_border,  SEARCH_IMAGE_H-5, yuan1.P_y);  
+ 1047   4                    }
+ 1048   3                    if(yuan1.time>=30)
+ 1049   3                    {yuan1.state=0;yuan1.time=0;}
+ 1050   3                  }
+ 1051   2                  break;
+ 1052   2      
+ 1053   2                  case 3:
+ 1054   2                  {
+ 1055   3                    if(yuan1.last_V_x==0)
+ 1056   3                    {yuan1.V_x=l_border[(uint16)yuan1.V_y]-2;}
+ 1057   3                    else{yuan1.V_x=yuan1.last_V_x;} 
+ 1058   3                    yuan1.V_x=clip(yuan1.V_x,SEARCH_IMAGE_W/6,SEARCH_IMAGE_W/2);          
+ 1059   3                    if(yuan1.V_y<=110)
+ 1060   3                    {
+ 1061   4                    slope_rate=(yuan1.V_y-(SEARCH_IMAGE_H-15))/(yuan1.V_x-5);//¼ÆËãÐ±ÂÊ(ÓÒ)
+ 1062   4                    intercept=(yuan1.V_x-slope_rate*yuan1.V_y);
+ 1063   4                    for (i = yuan1.V_y; i < (SEARCH_IMAGE_H-20); i++)
+ 1064   4                    {
+ 1065   5                      r_border[i] = (float)(slope_rate * (i)+intercept);//y=kx+b
+ 1066   5                      r_border[i] = (float)clip(r_border[i], border_min, border_max);//ÏÞ·ù
+ 1067   5                    }
+ 1068   4                         
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 18  
+
+ 1069   4                    }
+ 1070   3                    yuan1.last_V_x=yuan1.V_x;
+ 1071   3                    if(yuan1.time>=30)
+ 1072   3                    {yuan1.state=0;yuan1.time=0;}
+ 1073   3                  }
+ 1074   2                  break;
+ 1075   2      
+ 1076   2                  case 4:
+ 1077   2                  {
+ 1078   3                    if(yuan1.time>=180)
+ 1079   3                    {yuan1.state=0;yuan1.time=0;}
+ 1080   3                  }
+ 1081   2                  break;
+ 1082   2      
+ 1083   2                  case 5:
+ 1084   2                  {
+ 1085   3                      for(i=STOPROW+10;i<=SEARCH_IMAGE_H-20-1;i++)
+ 1086   3                      {
+ 1087   4                          r_border[i]=i;
+ 1088   4                      }
+ 1089   3                      if(yuan1.time>=25)
+ 1090   3                      {yuan1.state=0;yuan1.time=0;}
+ 1091   3                  }
+ 1092   2                  break;
+ 1093   2      
+ 1094   2                  case 6:
+ 1095   2                  {              
+ 1096   3                      connect_point(l_border,  SEARCH_IMAGE_H-5, yuan1.V_y);
+ 1097   3                      if(yuan1.time>=26)
+ 1098   3                      {yuan1.state=0;yuan1.time=0;}
+ 1099   3                  }
+ 1100   2              } 
+ 1101   1      }
+*** WARNING C47 IN LINE 883 OF ..\code\image.c: 'bin_image': unreferenced parameter
+*** WARNING C47 IN LINE 883 OF ..\code\image.c: 'total_num_l': unreferenced parameter
+*** WARNING C47 IN LINE 883 OF ..\code\image.c: 'total_num_r': unreferenced parameter
+ 1102          
+ 1103          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1104          // º¯Êý¼ò½é     Í£³µ¼ì²âº¯Êý
+ 1105          // ²ÎÊýËµÃ÷     Í¼ÏñÊý×éÊ×µØÖ·
+ 1106          // ·µ»Ø²ÎÊý      ÎÞ
+ 1107          // Ê¹ÓÃÊ¾Àý      stop_diuxian(mt9v03x_image[0]);
+ 1108          // ±¸×¢ÐÅÏ¢      ¶¨Ê±Æ÷µ÷ÓÃ¼ì²â
+ 1109          //------------------------------------------------------------------------
+ 1110          uint8 stop_flag=0;//°ßÂíÏßÍ£³µ±êÖ¾Î»
+ 1111          void stop_diuxian(const uint8*image)
+ 1112          {
+ 1113   1        int16 temp1,temp2,temp3;
+ 1114   1        int col;
+ 1115   1        uint8 stopcol_start=SEARCH_IMAGE_W/5;
+ 1116   1        uint8 stopcol_end=SEARCH_IMAGE_W*4/5;
+ 1117   1        uint8 stop_count;//°ßÂíÏßÌø±ä¼ÆÊý
+ 1118   1        
+ 1119   1        //°ßÂíÏß¼ì²â
+ 1120   1        for(col=stopcol_start;col<=stopcol_end-CONTRASTOFFSET;col++)
+ 1121   1        {
+ 1122   2          
+ 1123   2          temp1=*(image+STOPCHECK_ROW*SEARCH_IMAGE_W+col);
+ 1124   2          temp2=*(image+STOPCHECK_ROW*SEARCH_IMAGE_W+col+CONTRASTOFFSET);
+ 1125   2          if(temp2>white_max_point)
+ 1126   2          {
+ 1127   3            continue;
+ 1128   3          }
+ 1129   2          if(temp1>white_max_point&&temp2<white_min_point)
+ 1130   2          {
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 19  
+
+ 1131   3            stop_count++;
+ 1132   3          }
+ 1133   2          temp3=(temp1-temp2)*200/(temp1+temp2);
+ 1134   2          if(temp3>reference_contrast_ratio)
+ 1135   2          {
+ 1136   3            stop_count++;
+ 1137   3          }
+ 1138   2          if(stop_count>20)
+ 1139   2          {stop_flag=1;break;}
+ 1140   2      //    ips200_draw_point(col,STOPCHECK_ROW,RGB565_GREEN);//ËÑÏßÏÔÊ¾
+ 1141   2        }
+ 1142   1        //³öÈüµÀÍâ¼ì²â
+ 1143   1        if(stop>=10)
+ 1144   1        {
+ 1145   2          stop_flag=1;
+ 1146   2        }
+ 1147   1      
+ 1148   1        stop_count=0;
+ 1149   1      }
+ 1150          
+ 1151          uint16 ZHONG_XIAN[SEARCH_IMAGE_H][2];//ÖÐÏß×ø±êÊý×é
+ 1152          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1153          // º¯Êý¼ò½é     Éú³ÉÖÐÏß×ø±êÊý×é
+ 1154          // ²ÎÊýËµÃ÷      ÎÞ
+ 1155          // ·µ»Ø²ÎÊý      ÎÞ
+ 1156          // Ê¹ÓÃÊ¾Àý      Zhong_Xian();
+ 1157          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬¸ù¾Ý×óÓÒ±ßÏß×ø±êÉú³ÉÖÐÏß×ø±êÊý×é
+ 1158          //------------------------------------------------------------------------
+ 1159          void Zhong_Xian(void)
+ 1160          {
+ 1161   1          int16 i=0;
+ 1162   1          for( i=SEARCH_IMAGE_H-1;i>=STOPROW;i--)
+ 1163   1          {
+ 1164   2              //ÌáÈ¡×óÓÒ±ßÏßµÄ×ø±ê
+ 1165   2              //¼ÆËãÖÐµã
+ 1166   2              ZHONG_XIAN[i][0]=(L_edge_line[i]+R_edge_line[i])/2;
+ 1167   2              ZHONG_XIAN[i][1]=i;
+ 1168   2          }
+ 1169   1          //
+ 1170   1      }
+ 1171          
+ 1172          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1173          // º¯Êý¼ò½é     »­±ß½çº¯Êý
+ 1174          // ²ÎÊýËµÃ÷      ÎÞ
+ 1175          // ·µ»Ø²ÎÊý      ÎÞ
+ 1176          // Ê¹ÓÃÊ¾Àý      bianjie();
+ 1177          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬¸ù¾Ý×óÓÒ±ßÏß×ø±êºÍÖÐÏß×ø±êÔÚÆÁÄ»ÉÏ»­³ö±ß½çºÍÖÐÏß
+ 1178          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1179          void bianjie(void)
+ 1180          {
+ 1181   1          uint8 i=0;
+ 1182   1          uint16 x_L;//
+ 1183   1          uint16 y_L;
+ 1184   1          uint16 x_R;//
+ 1185   1          uint16 y_R;
+ 1186   1          uint16 x,y;
+ 1187   1          Zhong_Xian();//Éú³ÉÖÐÏß×ø±êÊý×é  
+ 1188   1       //    ÓÒ±ß½ç£¨À¶É«£©
+ 1189   1         for( i=STOPROW; i<SEARCH_IMAGE_H; i++)//resample_R
+ 1190   1         {
+ 1191   2              x_L = L_edge_line[i]; //L_border[i]
+ 1192   2              y_L = i;//
+ 1193   2              x_R = R_edge_line[i];///R_border[i]
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 20  
+
+ 1194   2              y_R = i;
+ 1195   2             if (x_L < MT9V03X_W && y_L < MT9V03X_H)  // ±ß½ç¹ýÂË£ºÈ·±£×ø±êÔÚÆÁÄ»·¶Î§ÄÚ&&L_border[i]>1
+ 1196   2             {
+ 1197   3                 ips200_draw_point(x_L, y_L, RGB565_RED);
+ 1198   3                 ips200_draw_point((x_L+1), y_L, RGB565_RED);
+ 1199   3             }
+ 1200   2             if (x_R < MT9V03X_W && y_R < MT9V03X_H)//&&R_border[i]>1
+ 1201   2             {
+ 1202   3                 ips200_draw_point(x_R, y_R, RGB565_BLUE);
+ 1203   3                 ips200_draw_point((x_R-1), y_R, RGB565_BLUE);
+ 1204   3             }
+ 1205   2         }
+ 1206   1      //    //ÖÐÏß
+ 1207   1          for( i=STOPROW; i<SEARCH_IMAGE_H; i++)
+ 1208   1          {
+ 1209   2               x = ZHONG_XIAN[i][0];
+ 1210   2               y = ZHONG_XIAN[i][1];
+ 1211   2              if (x < MT9V03X_W && y < MT9V03X_H)
+ 1212   2              {
+ 1213   3                  ips200_draw_point(x, y, RGB565_MAGENTA);
+ 1214   3              }
+ 1215   2          }
+ 1216   1            for( i=STOPROW; i<SEARCH_IMAGE_H; i++)
+ 1217   1          {
+ 1218   2              ips200_draw_point(reference_col, i, RGB565_GREEN);
+ 1219   2          }
+ 1220   1      
+ 1221   1      }
+ 1222          
+ 1223          
+ 1224          
+ 1225          
+ 1226          /******************Í¼Ïñ´¦Àí**********************************/
+ 1227          
+ 1228          
+ 1229          /********************Çó³µÉíÆ«²î******************/
+ 1230          int16 ERR=0;
+ 1231          int16 l_ERR=0;
+ 1232          
+ 1233          
+ 1234          //¼ÓÈ¨¿ØÖÆËã·¨
+ 1235          //È¨ÖØÊý×é£¬Ç°Õ°µãÈ¨ÖØÔ½´ó£¬Îó²î¶Ô¿ØÖÆµÄÓ°ÏìÔ½´ó
+ 1236          
+ 1237          const uint8 Weight1[MT9V03X_H]=
+ 1238          {      
+ 1239                     
+ 1240                  0, 0,0,0, 0,0,   0,0,0, 0, 
+ 1241                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0,               
+ 1242                  0, 0, 0, 0, 0, 1, 1, 1, 1, 1,//
+ 1243                  1, 1, 1, 1, 1, 1, 1, 1, 1, 1,                            
+ 1244                  1, 1, 1, 1, 1, 1, 3, 5, 5, 6,              
+ 1245                  7, 9, 11,12,12,15,17,19,21,21,                            
+ 1246                  19,17,12,11,10,9, 9, 7, 7, 5,
+ 1247                  3, 1, 1, 1, 1, 1, 1, 1, 1, 1,           
+ 1248                  1, 1, 1, 1, 1, 1, 1, 1, 1, 1,              
+ 1249                  1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 
+ 1250                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
+ 1251                  0, 0, 0, 0, 0, 0,0,0, 0,  0,
+ 1252                  
+ 1253                 
+ 1254                               //Í¼Ïñ×îÔ¶¶Ë90 ¡ª¡ª99 ÐÐÈ¨ÖØ       
+ 1255                  //
+ 1256                  
+ 1257          };
+ 1258          
+ 1259          
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 21  
+
+ 1260          
+ 1261          //---------------------------------------------------------------------------------------------------
+ 1262          // º¯Êý¼ò½é     ¼ÆËã³µÉíÆ«²î    
+ 1263          // ²ÎÊýËµÃ÷      ÎÞ
+ 1264          // ·µ»Ø²ÎÊý      ³µÉíÈ¨ÖØÆ«²îÖµ
+ 1265          // Ê¹ÓÃÊ¾Àý      Car_Err();
+ 1266          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬¸ù¾ÝÖÐÏß×ø±êÊý×é¼ÆËã³µÉíÆ«²î£¬·µ»ØÖµÓÐÕý¸º£¬×¢ÒâÊý¾ÝÀàÐÍ
+ 1267          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1268          int16 Car_sum()
+ 1269          {
+ 1270   1          int i;
+ 1271   1          int16 err=0;
+ 1272   1          int16 err_row_sum=0;
+ 1273   1          int16 err_flag=0;
+ 1274   1          int16 weight=0;
+ 1275   1          uint8 quanzhong_row;
+ 1276   1          uint8 weight_flag=1;
+ 1277   1          float weight_count=0;
+ 1278   1          //³£¹æÎó²î
+ 1279   1      
+ 1280   1          for(i=STOPROW+10;i<=MT9V03X_H-20;i++)//³£¹æÎó²î¼ÆËãi=MT9V03X_H-20;i>=STOPROW+10;i--
+ 1281   1          { 
+ 1282   2              err_row_sum=MT9V03X_W/2-(R_edge_line[i]+L_edge_line[i])/2;
+ 1283   2              if((R_edge_line[i]+L_edge_line[i])/2==94&&weight_flag==1)
+ 1284   2              {
+ 1285   3                weight+=Weight1[i];
+ 1286   3                quanzhong_row=i;
+ 1287   3                continue;
+ 1288   3              }
+ 1289   2              weight_flag=0;            
+ 1290   2              err+=err_row_sum*Weight1[i];//Îó²î³ËÒÔÈ¨ÖØ£¬Ç°Õ°µãÈ¨ÖØÔ½´ó
+ 1291   2              weight_count+=Weight1[i];//È¨ÖØÀÛ¼Ó£¬×îºó³ýÒÔÈ¨ÖØ×ÜºÍ£¬µÃµ½¼ÓÈ¨Æ½¾ùÎó²î
+ 1292   2              
+ 1293   2          }
+ 1294   1      //    if(quanzhong_row>=70)
+ 1295   1      //    {
+ 1296   1          err+=(MT9V03X_W/2-(R_edge_line[quanzhong_row+1]+L_edge_line[quanzhong_row+1])/2)*weight;
+ 1297   1      //    }else{weight=0;}
+ 1298   1          err=err/(int16)(weight_count+weight);
+ 1299   1          if(err<=DYNAMIC_ERR&&err>=-DYNAMIC_ERR){err=err*abs(err)/DYNAMIC_ERR;}
+ 1300   1          return err;//×¢Òâ´Ë´¦£¬Îó²îÓÐÕý¸º£¬»¹ÓÐÐ¡Êý£¬×¢ÒâÊý¾ÝÀàÐÍ
+ 1301   1          
+ 1302   1      }
+ 1303          /********************·½ÏòPID¿ØÖÆ*************************/
+ 1304          #define Duoji_ZhongZhi   1480//¶æ»úÖÐÖµ£¬¸ù¾ÝÊµ¼ÊÇé¿öµ÷Õû
+ 1305          
+ 1306          float Kp_D=7.00f; //±ÈÀý 85                 //1.1 //1.20f
+ 1307          float Kp_D2=0.00f;//Æ½·½±ÈÀý
+ 1308          float Kd_D=21.85f; //Î¢·Ö   48            //0.20 //0.55f
+ 1309          float YKp=1.01f;//2.4//1.0f0.8f
+ 1310          float YKd=0.85f;//0.8,pwm1100,µç³Ø8.0 //1.2f  pwm1400,µç³Ø8.2
+ 1311          
+ 1312          int16 Duoji_PWM=Duoji_ZhongZhi;
+ 1313          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1314          // º¯Êý¼ò½é     ·½ÏòPID¿ØÖÆº¯Êý
+ 1315          // ²ÎÊýËµÃ÷      ÎÞ
+ 1316          // ·µ»Ø²ÎÊý      ÎÞ
+ 1317          // Ê¹ÓÃÊ¾Àý      Rudder_dir();
+ 1318          // ±¸×¢ÐÅÏ¢      ÔÚËÑÏßº¯Êýºóµ÷ÓÃ£¬¸ù¾Ý³µÉíÆ«²î¼ÆËã¶æ»úPWMÖµ£¬²¢½øÐÐÏÞ·ù£¬×îºóÊä³öPWM¿ØÖÆ¶æ»ú
+ 1319          //              ×¢ÒâPID²ÎÊýµÄµ÷Õû£¬È¨ÖØÊý×éµÄÉè¼Æ£¬ÒÔ¼°Îó²î¼ÆËã·½Ê½¶¼»á¶Ô¿ØÖÆÐ§¹û²úÉú½Ï´óÓ°Ïì£¬ÐèÒª¸ù¾ÝÊµ
+             -¼ÊÇé¿ö½øÐÐµ÷ÊÔºÍÓÅ»¯
+ 1320          //-------------------------------------------------------------------------------------------------------
+             -------------
+ 1321          void Rudder_dir(void)
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 22  
+
+ 1322          {
+ 1323   1         
+ 1324   1          ERR=Car_sum();//¼ÆËã³µÉíÆ«²î
+ 1325   1          Duoji_PWM=Duoji_ZhongZhi+Kp_D*ERR+Kp_D2*ERR*abs(ERR)+Kd_D*(ERR-l_ERR);//+Kp_D2*ERR*abs(ERR)+Kd_D*(ERR
+             --l_ERR)-(YKp*YERR+YKd*(YERR-l_YERR))
+ 1326   1      
+ 1327   1        //ÏÞ·ù    
+ 1328   1          if(Duoji_PWM>=1660){Duoji_PWM=1660;}
+ 1329   1          if(Duoji_PWM<=1330){Duoji_PWM=1330;}
+ 1330   1          //¶æ»úPWMÉèÖÃ
+ 1331   1          pwm_set_duty(SERVO_MOTOR_PWM, Duoji_PWM);
+ 1332   1          // ¸üÐÂÀúÊ·Æ«²î
+ 1333   1          l_ERR = ERR;
+ 1334   1      }
+ 1335          
+ 1336          
+ 1337          //------------------------------¶æ»ú²âÊÔº¯Êý-------------------------------
+ 1338          uint16 duoji_zhongzhi=700;
+ 1339          void Rudder_ceshi(void)
+ 1340          {
+ 1341   1        pwm_set_duty(SERVO_MOTOR_PWM, Duoji_ZhongZhi);
+ 1342   1      //  for(duoji_zhongzhi=610;duoji_zhongzhi<=830;duoji_zhongzhi+=20)
+ 1343   1      //  {
+ 1344   1      //      pwm_set_duty(SERVO_MOTOR_PWM,  duoji_zhongzhi);
+ 1345   1      //      tft180_show_uint16(0,100,duoji_zhongzhi);
+ 1346   1      //      system_delay_ms(1000);
+ 1347   1      //  }
+ 1348   1      //  pwm_set_duty(SERVO_MOTOR_PWM,SERVO_DUTY(95));
+ 1349   1      //  system_delay_ms(1000);
+ 1350   1      //  pwm_set_duty(SERVO_MOTOR_PWM,SERVO_DUTY(50));
+ 1351   1      //  system_delay_ms(1000);
+ 1352   1      //  pwm_set_duty(SERVO_MOTOR_PWM,SERVO_DUTY(130));
+ 1353   1      //  system_delay_ms(1000);
+ 1354   1      }
+ 1355          
+ 1356          void motor_sudu()
+ 1357          {
+ 1358   1        if(yuan.state>=1){ pwm_set_duty(L_motor_PWM,1500); pwm_set_duty(R_motor_PWM,1500);}
+ 1359   1        else if(ERR>=20||ERR<=-20){pwm_set_duty(L_motor_PWM,1600); pwm_set_duty(R_motor_PWM,1600);}
+ 1360   1        else if((ERR<=3||ERR>=-3)&&remote_distance[reference_col]<20)
+ 1361   1          {pwm_set_duty(L_motor_PWM,1700); pwm_set_duty(R_motor_PWM,1700);}
+ 1362   1      }
+ 1363          
+ 1364          
+ 1365          
+ 1366          
+ 1367          
+ 1368          
+
+
+Module Information          Static   Overlayable
+------------------------------------------------
+  code size            =    ------     ------
+  ecode size           =     13692     ------
+  data size            =    ------     ------
+  idata size           =    ------     ------
+  pdata size           =    ------     ------
+  xdata size           =      1550     ------
+  xdata-const size     =    ------     ------
+  edata size           =    ------     ------
+  bit size             =    ------     ------
+  ebit size            =    ------     ------
+  bitaddressable size  =    ------     ------
+  ebitaddressable size =    ------     ------
+  far data size        =    ------     ------
+  huge data size       =    ------     ------
+  const size           =    ------     ------
+C251 COMPILER V5.60.0,  image                                                              25/04/26  20:02:23  PAGE 23  
+
+  hconst size          =       345     ------
+End of Module Information.
+
+
+C251 COMPILATION COMPLETE.  7 WARNING(S),  0 ERROR(S)

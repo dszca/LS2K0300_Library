@@ -1,0 +1,68 @@
+# 本文件是本轮控制链路改动的审查边界和回退依据。
+# 目标文件：
+# /home/rosw/桌面/LS2K0300_Library-master_new/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/code/image.cpp
+#
+# 回退方式：
+# 1. 若需要只回退圆环2最小误差：把 PIDController::get_error() 中的 apply_round_min_error()
+#    改回 apply_round_state3_entry_min_error()，并删除 apply_round_min_error() 里 yuanhuan==2 的分支。
+# 2. 若需要回退红块提前减速：删除 g_red_slowdown_active、RED_SLOWDOWN_PIXEL_MIN、
+#    g_red_slowdown_speed_scale，以及 speed_juece() 中的红块减速系数乘法；红块 ROI/NCNN 推理链路不需要回退。
+# 3. 因当前目录不是 git 仓库，本文件保留本轮关键 diff 边界，便于手工反向恢复。
+
+--- image.cpp.before_round2_min_error
++++ image.cpp.after_round2_min_error
+@@
++// ===================== 本轮新增调参总区 =====================
++// 调参顺序：先看圆环2/3最小误差，再调红块提前减速阈值，最后调红块减速系数。
++// 圆环2后段仍转不够时适当增大 kRoundState2ReadyMinError*；出现过度内切或反打时先减小该值。
++// 红块误减速时增大 RED_SLOWDOWN_PIXEL_MIN；来不及减速时先降低 RED_SLOWDOWN_PIXEL_MIN，再减小 g_red_slowdown_speed_scale。
++static constexpr float kRoundState2ReadyMinErrorLeftPx = 30.0f;
++static constexpr float kRoundState2ReadyMinErrorRightPx = -30.0f;
++static constexpr float kRoundState3EntryMinErrorLeftPx = 30.0f;
++static constexpr float kRoundState3EntryMinErrorRightPx = -30.0f;
++#ifndef RED_SLOWDOWN_PIXEL_MIN
++#define RED_SLOWDOWN_PIXEL_MIN 12
++#endif
++float g_red_slowdown_speed_scale = 0.75f;
+@@
+-    error = apply_round_state3_entry_min_error(lateral_error_px);
++    error = apply_round_min_error(lateral_error_px);
+@@
++static float apply_round_min_error(float lateral_error_px)
++{
++    if(yuanhuan == 2)
++    {
++        if(juli <= g_round_state3_entry_distance_min)
++        {
++            return lateral_error_px;
++        }
++        return apply_round_direction_min_error(lateral_error_px,
++                                               kRoundState2ReadyMinErrorLeftPx,
++                                               kRoundState2ReadyMinErrorRightPx);
++    }
++    if(yuanhuan == 3)
++    {
++        if(g_round_state3_min_error_hold_distance <= 0 || juli > g_round_state3_min_error_hold_distance)
++        {
++            return lateral_error_px;
++        }
++        return apply_round_direction_min_error(lateral_error_px,
++                                               kRoundState3EntryMinErrorLeftPx,
++                                               kRoundState3EntryMinErrorRightPx);
++    }
++    return lateral_error_px;
++}
+@@
++        if(g_red_slowdown_active && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == PODAO_NONE)
++        {
++            float slowdown_scale = g_red_slowdown_speed_scale;
++            if(slowdown_scale < 0.0f)
++            {
++                slowdown_scale = 0.0f;
++            }
++            else if(slowdown_scale > 1.0f)
++            {
++                slowdown_scale = 1.0f;
++            }
++            speed_act *= slowdown_scale;
++        }

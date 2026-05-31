@@ -1,0 +1,99 @@
+*** Begin Patch
+*** Update File: /home/rosw/桌面/LS2K0300_Library-master_new/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/code/image.cpp
+@@
+-// 调参顺序：先看圆环2最小误差，再调红块提前减速阈值，最后调红块减速系数。
++// 调参顺序：先看圆环2/3最小误差，再调红块提前减速阈值，最后调红块减速系数。
+ // 圆环2后段仍转不够时适当增大 kRoundState2ReadyMinError*；出现过度内切或反打时先减小该值。
+ // 红块误减速时增大 RED_EDGE_SLOWDOWN_MIN_POINTS / RED_EDGE_TRIGGER_MIN_POINTS；来不及减速时先降低有效列数阈值，再减小 g_red_slowdown_speed_scale。
+ static constexpr float kRoundState2ReadyMinErrorLeftPx = 30.0f; // 左圆环状态2达到出环里程门槛后的最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
+ static constexpr float kRoundState2ReadyMinErrorRightPx = -30.0f; // 右圆环状态2达到出环里程门槛后的最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
++static constexpr float kRoundState3EntryMinErrorLeftPx = 30.0f; // 左圆环刚进入状态3时的最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
++static constexpr float kRoundState3EntryMinErrorRightPx = -30.0f; // 右圆环刚进入状态3时的最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
+ float g_red_slowdown_speed_scale = 0.75f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
+@@
+-static float apply_round_min_error(float lateral_error_px); // 圆环2误差下限修正：状态2到达出环里程门槛后保底，包含状态2丢线兜底
+-static bool is_round_state2_min_error_ready(); // 圆环2最小误差生效判断：统一复用里程门槛，避免丢线兜底扩大到圆环2前半段
++static float apply_round_min_error(float lateral_error_px); // 圆环误差下限修正：状态2到达出环里程门槛后保底，状态3入口短距离继续保底
+@@
+     if(g_preview_source_mode == PREVIEW_SOURCE_MID &&
+        ((xunxian_dir == -1 && Lmidnum2 <= 0) || (xunxian_dir == 1 && Rmidnum2 <= 0)))
+     {
+-        if(is_round_state2_min_error_ready())
+-        {
+-            error = apply_round_min_error(0.0f); // 圆环2后段当前控制侧中线丢失时仍给最小误差，避免先归零导致不继续往圆环方向打
+-            error_last = error;
+-            g_error_snapshot = error;
+-            duty = 0;
+-            return;
+-        }
+         error = 0.0f;              // 中线预瞄模式下当前控制侧没有有效中线时，横向偏差直接清零；边线预瞄由上面的分类/路障边线兜底处理
+         error_last = 0.0f;         // 同步清零上一帧误差，避免后续 D 项继承旧值
+         g_error_snapshot = 0.0f;   // 控制线程读取的误差快照同步清零，保证 5ms 回调拿到安全值
+@@
+     int preview_y = 0; // 当前控制实际使用的预瞄点 y 坐标（像素）
+     if(!get_active_preview_point_xy(&preview_x, &preview_y, true))
+     {
+-        if(is_round_state2_min_error_ready())
+-        {
+-            error = apply_round_min_error(0.0f); // 圆环2后段预瞄点异常时也给最小误差，避免出环前控制突然松掉
+-            error_last = error;
+-            g_error_snapshot = error;
+-            duty = 0;
+-            return;
+-        }
+         error = 0.0f;              // 预瞄点异常时直接返回零误差，避免控制层吃到脏坐标
+         error_last = 0.0f;         // 同步清零上一帧误差，防止误差恢复时第一拍 D 项过大
+         g_error_snapshot = 0.0f;   // 控制线程误差快照同步清零
+@@
+-    error = apply_round_min_error(lateral_error_px);                  // 圆环2后段按生效范围给误差绝对值加最小下限，其余主流程保持原始横向误差
++    error = apply_round_min_error(lateral_error_px);                  // 圆环状态2/状态3按各自生效范围给误差绝对值加最小下限，其余主流程保持原始横向误差
+@@
+ int g_round_state3_entry_distance_min = 10000; // 圆环状态2进入状态3的最小累计里程（单位：编码器绝对步数和）：越大越不容易过早出环，但过大可能晚出环
+ int g_round_state3_opposite_edge_pts_min = 20; // 圆环状态2进入状态3的反方向边线最小点数（单位：重采样边线点数）：越大越要求出环侧边线恢复充分，但过大可能卡在状态2
++int g_round_state3_min_error_hold_distance = 1000; // 圆环刚进入状态3后的最小误差保持里程（单位：编码器绝对步数和）：越大保底转向保持越久，过大可能出环后仍偏拐
+ static float g_bezier_mid[50][2]; // 贝塞尔控制影子中线缓存（单位：像素坐标）：只供普通巡线控制预瞄读取，不回写原始中线数组
+@@
+-static bool is_round_state2_min_error_ready()
+-{
+-    return (yuanhuan == 2 && juli > g_round_state3_entry_distance_min); // 圆环2最小误差只沿用原状态2后段里程门槛，避免前半段误判时强行打方向
+-}
+-
+ static float apply_round_min_error(float lateral_error_px)
+ {
+-    if(is_round_state2_min_error_ready())
++    if(yuanhuan == 2)
+     {
++        if(juli <= g_round_state3_entry_distance_min)
++        {
++            return lateral_error_px; // 圆环状态2前半段不强行保底：累计里程未达到状态2->3门槛前保持原始误差
++        }
+         return apply_round_direction_min_error(lateral_error_px,
+                                                kRoundState2ReadyMinErrorLeftPx,
+                                                kRoundState2ReadyMinErrorRightPx); // 圆环状态2达到出环里程门槛后才启用最小误差，辅助后段继续往圆环方向压
+     }
+ 
+-    return lateral_error_px; // 非圆环2后段不改方向误差，避免影响普通巡线、圆环3出环、路障、十字和分类绕行
++    if(yuanhuan == 3)
++    {
++        if(g_round_state3_min_error_hold_distance <= 0 || juli > g_round_state3_min_error_hold_distance)
++        {
++            return lateral_error_px; // 圆环状态3只在入口短距离内保底，超过保持里程后恢复原始误差
++        }
++        return apply_round_direction_min_error(lateral_error_px,
++                                               kRoundState3EntryMinErrorLeftPx,
++                                               kRoundState3EntryMinErrorRightPx); // 圆环状态3入口沿用原有最小误差幅度和方向符号
++    }
++
++    return lateral_error_px; // 非圆环2/3状态不改方向误差，避免影响普通巡线、路障、十字和分类绕行
+ }
+@@
+     const cv::Vec3b* black_row_1 = src_bgr.ptr<cv::Vec3b>(edge_y - 1); // 第一个黑点原图行（单位：像素行）：对应二值白黑跳变后的第一行黑点
+     const cv::Vec3b* black_row_2 = src_bgr.ptr<cv::Vec3b>(edge_y - 2); // 第二个黑点原图行（单位：像素行）：用于确认连续黑点确实来自红块
+-    return is_pure_red_pixel_bgr(black_row_1[edge_x]) ||
+-           is_pure_red_pixel_bgr(black_row_2[edge_x]); // 两个黑点任意一个为纯红就算有效红块边界，减少边缘错位导致的漏检
++    return is_pure_red_pixel_bgr(black_row_1[edge_x]) &&
++           is_pure_red_pixel_bgr(black_row_2[edge_x]); // 两个黑点都为纯红才算有效红块边界，减少邻域扫描算力
+@@
+-        const int center_x = clip(trigger_comp.center_x, 0, cols - 1);               // 红块中心 x：由有效跳变点左右边界估计，横向跟随当前红块范围
++        const int center_x = clip(trigger_comp.center_x, 0, cols - 1);               // 红块中心 x：改用连通域质心，横向更稳，减少框左右偏
+*** End Patch
