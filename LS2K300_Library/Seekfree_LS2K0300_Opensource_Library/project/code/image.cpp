@@ -1066,6 +1066,7 @@ void motor_control_callback()
         clean_frame(); // 收到退出请求后 2ms 内环直接清零输出：缩短服务 stop 到 PWM 真正归零之间的窗口
         return;
     }
+    
     esc_pwm_1.set_duty(fuya_dutyL1); // 负压 PWM 通过电调1输出：复用现有 speed_juece() 的 0/600 结果，停车时自动停负压，两路继续共用这一条 PWM
     esc_pwm_2.set_duty(fuya_dutyR1);
     // 当前 2ms 内环控制周期读取一次 IMU Z 轴角速度原始值：

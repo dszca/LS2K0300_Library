@@ -78,3 +78,4 @@ Thumbs.db
 # ============================================================
 deps/ncnn/build/
 deps/ncnn/install/
+.claude/skills/
