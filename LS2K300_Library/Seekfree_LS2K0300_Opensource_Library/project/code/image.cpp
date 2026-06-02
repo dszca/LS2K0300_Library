@@ -204,7 +204,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 11000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 10000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 uint8_t g_assistant_disconnect_direction_outer = 0; // 角速度环单独联调开关：默认 0 走正常跑车主流程；置 1 时才断开 8ms 方向外环，改为上位机手动下发目标角速度
 float g_assistant_yaw_rate_target = 0.0f; // 上位机手动角速度目标：单独联调角速度环时直接替代方向外环输出，允许正负双向调节
@@ -254,12 +254,12 @@ float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值�
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
 float P_fx1 = 9;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 5.9;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float I_fx1 = 6.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
 
 float P_fx3 = 9;//右电机
-float I_fx3 = 5.9;
+float I_fx3 = 6.0;
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -297,7 +297,7 @@ struct TrackPidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    31.5f,  // P_fx//18.07  //19.3,19.5，29.3
+    31.2f,  // P_fx//18.07  //19.3,19.5，29.3
     0.1f,   // P_fx2
     150.5f,   // D_fx//14    //38.5,45.5
     0.2f,   // GKD_legacy

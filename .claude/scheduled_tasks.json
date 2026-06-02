@@ -5,11 +5,11 @@
       "cron": "57 21 * * *",
       "prompt": "自动备份任务：进入 /home/rosw/桌面/LS2K0300_Library-master_new 目录，执行以下命令：\n1. `cd /home/rosw/桌面/LS2K0300_Library-master_new`\n2. `git add -A`\n3. `git diff --cached --quiet || git commit -m \"自动备份: $(date '+%Y-%m-%d %H:%M')\"`\n4. `git push`\n\n注意：如果有未提交的更改就自动提交并推送；如果没有更改则跳过提交（避免空提交）。推送失败时记录下来但不要中断。",
       "createdAt": 1780233667367,
-      "lastFiredAt": 1780237631396,
+      "lastFiredAt": 1780402620690,
       "recurring": true,
       "createdBySessionId": "533786e3-1ca7-48f0-87bf-f5590b9d8b8c",
-      "createdByPid": 4896,
-      "createdByProcStart": "20107"
+      "createdByPid": 3263,
+      "createdByProcStart": "13854"
     }
   ]
 }
