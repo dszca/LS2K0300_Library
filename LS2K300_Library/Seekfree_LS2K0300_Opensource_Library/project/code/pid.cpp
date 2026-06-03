@@ -16,6 +16,10 @@ extern float g_assistant_speed_loop_target; // 上位机手动目标速度，单
 extern float P_fx;               // 方向环P系数(误差→转向)
 extern float P_fx2;              // 方向环二次项系数：用于 e*abs(e)*Kp2，大误差时额外增强转向力度
 extern float D_fx;               // 方向环D系数：用于 (当前图像偏差-上一次图像偏差) 项
+extern float P_fx_curve;         // 弯道方向环 P：普通巡线分段 PID blend=1 时使用
+extern float D_fx_curve;         // 弯道方向环 D：普通巡线分段 PID blend=1 时使用
+extern volatile float g_curve_pid_blend_snapshot; // 分段 PID 混合快照：0=普通巡线参数，1=弯道参数
+extern volatile uint8_t g_curve_diff_active_snapshot; // 弯道差速滞回快照：1 时差速系数使用弯道档
 extern float P_gyro;             // 角速度环P系数：目标角速度误差到 steer 的主增益
 extern float I_gyro;             // 角速度环I系数：用于消除持续存在的转向角速度静差
 extern float D_gyro;             // 角速度环D系数：抑制角速度环快速振荡
@@ -29,8 +33,11 @@ extern float P_fx3;              // 速度环P系数(速度误差→PWM增量)�
 extern float I_fx3;              // 速度环I系数(持续误差积分增益)
 extern float k_jia;
 extern float k_jian;
+extern float k_jia_curve;        // 弯道加速侧差速系数：普通巡线满弯滞回打开后替代 k_jia
+extern float k_jian_curve;       // 弯道减速侧差速系数：普通巡线满弯滞回打开后替代 k_jian
 extern float D_fx3;
 extern float Speed_Diffen_xishu; // 转向输出到差速的缩放系数
+extern float Speed_Diffen_xishu_curve; // 弯道差速系数：普通巡线满弯滞回打开后替代 Speed_Diffen_xishu
 extern float Speed_Goal;         // 基准目标速度
 extern float Speed_Goal_l;       // 左轮目标速度(含差速)
 extern float Speed_Goal_r;       // 右轮目标速度(含差速)
@@ -143,9 +150,12 @@ void update_direction_outer_loop_8ms() // 8ms 方向外环：纯跟踪误差 -> 
     }
 
     const float kDirectionDScale = 5.0f / 8.0f; // 外环周期由 5ms 改到 8ms 后的 D 项时间缩放：尽量保持旧 D 参数手感不突变
-    const float steer_target = -(P_fx * track_err
+    const float curve_pid_blend = clampf((float)g_curve_pid_blend_snapshot, 0.0f, 1.0f); // 分段 PID 混合系数限幅，防止线程读写或调试值异常
+    const float P_direction_use = P_fx + (P_fx_curve - P_fx) * curve_pid_blend; // 当前有效方向 P：普通巡线直道用 P_fx，弯道平滑过渡到 P_fx_curve
+    const float D_direction_use = D_fx + (D_fx_curve - D_fx) * curve_pid_blend; // 当前有效方向 D：普通巡线直道用 D_fx，弯道平滑过渡到 D_fx_curve
+    const float steer_target = -(P_direction_use * track_err
                                + P_fx2 * track_err * std::fabs(track_err)
-                               + D_fx * (d_err * kDirectionDScale)); // 外环输出保持原 steer 正负方向约定：正负号继续兼容现有左右轮差速分配
+                               + D_direction_use * (d_err * kDirectionDScale)); // 外环输出保持原 steer 正负方向约定：正负号继续兼容现有左右轮差速分配
 
     set_yaw_rate_target_8ms(steer_target * gyro_target_scale); // 外环只产出目标角速度并限幅：避免大误差/高缩放直接给中环过大目标
 }
@@ -251,7 +261,11 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     }
     steer = clampf(steer, -kYawRateOutputLimit, kYawRateOutputLimit); // steer 限幅：防止 IMU 瞬时尖峰把左右轮目标速度拉爆
 
-    float diff = Speed_Diffen_xishu * steer; // 将转向量换算成差速
+    const bool curve_diff_active = (g_curve_diff_active_snapshot != 0); // 差速参数按满弯滞回状态切换，P/D 仍由 8ms 外环按 blend 平滑过渡
+    const float speed_diff_xishu_use = curve_diff_active ? Speed_Diffen_xishu_curve : Speed_Diffen_xishu; // 当前差速系数：直道用普通档，满弯用弯道档
+    const float k_jia_use = curve_diff_active ? k_jia_curve : k_jia; // 当前加速侧差速系数：只在普通巡线满弯滞回打开后替换
+    const float k_jian_use = curve_diff_active ? k_jian_curve : k_jian; // 当前减速侧差速系数：只在普通巡线满弯滞回打开后替换
+    float diff = speed_diff_xishu_use * steer; // 将转向量换算成差速
     if(yaw_tune_mode)
     {
     Speed_Goal_l = -diff; // 零速联调模式下左右轮目标速度直接按对称反向生成：便于原地手动打角测试角速度环方向和力度
@@ -267,16 +281,16 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     //Speed_Goal_l = Speed_Goal - (diff * 1); // 左轮目标速度=基准-差速
     //Speed_Goal_r = Speed_Goal + (diff * 1); // 右轮目标速度=基准+差速
 
-    Speed_Goal_l = Speed_Goal - (diff * k_jian); //左轮目标速度=基准-差速
-    Speed_Goal_r = Speed_Goal + (diff * k_jia); // 右轮目标速度=基准+差速
+    Speed_Goal_l = Speed_Goal - (diff * k_jian_use); //左轮目标速度=基准-差速
+    Speed_Goal_r = Speed_Goal + (diff * k_jia_use); // 右轮目标速度=基准+差速
     }
     else
     {
     //Speed_Goal_l = Speed_Goal - (diff * 1); // 左轮目标速度=基准-差速
     //Speed_Goal_r = Speed_Goal + (diff * 1); // 右轮目标速度=基准+差速
     
-    Speed_Goal_l = Speed_Goal - (diff * k_jia); // 左轮目标速度=基准-差速
-    Speed_Goal_r = Speed_Goal + (diff * k_jian); // 右轮目标速度=基准+差速
+    Speed_Goal_l = Speed_Goal - (diff * k_jia_use); // 左轮目标速度=基准-差速
+    Speed_Goal_r = Speed_Goal + (diff * k_jian_use); // 右轮目标速度=基准+差速
     }
     this->Speed_Goal_l = Speed_Goal_l; // 同步类内左轮目标速度：电机回调发送波形、起转死区补偿都依赖这个成员
     this->Speed_Goal_r = Speed_Goal_r; // 同步类内右轮目标速度：保证“控制实际值”和“显示/补偿读取值”一致

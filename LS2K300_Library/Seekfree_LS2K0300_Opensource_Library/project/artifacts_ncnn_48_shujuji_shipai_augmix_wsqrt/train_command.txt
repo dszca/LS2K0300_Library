@@ -1,0 +1,13 @@
+python3 -u '/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/code/train_model.py' \
+  --data-root '/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/shujuji/generated_A48_shipai_augmix_20260411' \
+  --split-mode random \
+  --img-size 48 \
+  --out-dir '/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_48_shujuji_shipai_augmix_wsqrt' \
+  --deploy-prefix '/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/model_ncnn_48_shujuji_shipai_augmix_wsqrt' \
+  --class-weight-mode sqrt_inv \
+  --resume-best-ckpt '/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_48_shujuji_shipai_augmix_wsqrt/best_model.pt'
+
+# model_type=3class
+# sources:
+#   1) /home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/shujuji/generated_A48
+#   2) /home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/shipai/roi_A48_mainflow_aug

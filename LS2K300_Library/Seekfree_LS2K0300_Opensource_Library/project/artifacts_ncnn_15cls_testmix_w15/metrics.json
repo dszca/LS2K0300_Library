@@ -1,0 +1,43 @@
+{
+  "best_val_acc": 0.7111111111111111,
+  "best_epoch": 31,
+  "target_acc": 0.9,
+  "reached_target_acc": false,
+  "test_acc": 0.6444444444444445,
+  "test_loss": 1.5404371579488119,
+  "torch_cpu_1thread_ms": 0.9257605819948367,
+  "num_params": 23427,
+  "classes": [
+    "ambulance",
+    "armored_vehicle",
+    "baton",
+    "binoculars",
+    "dagger",
+    "explosive",
+    "fire_axe",
+    "fire_truck",
+    "first_aid",
+    "flashlight",
+    "gun",
+    "helmet",
+    "motorcycle",
+    "vest",
+    "walkie_talkie"
+  ],
+  "img_size": 64,
+  "width_mult": 1.5,
+  "random_erasing_p": 0.0,
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "channel_order": "rgb",
+  "labels_path": "LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_15cls_testmix_w15/labels.txt",
+  "onnx_path": "LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_15cls_testmix_w15/model.onnx"
+}

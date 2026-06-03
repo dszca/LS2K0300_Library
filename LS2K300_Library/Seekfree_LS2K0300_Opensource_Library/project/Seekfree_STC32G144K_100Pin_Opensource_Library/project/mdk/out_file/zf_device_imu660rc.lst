@@ -1,16 +1,0 @@
-C251 COMPILER V5.60.0,  zf_device_imu660rc                                                 12/04/26  22:16:38  PAGE 1   
-
-
-C251 COMPILER V5.60.0, COMPILATION OF MODULE zf_device_imu660rc
-OBJECT MODULE PLACED IN .\out_file\zf_device_imu660rc.obj
-COMPILER INVOKED BY: D:\Keil_v5\C251\BIN\C251.EXE ..\..\libraries\zf_device\zf_device_imu660rc.c LARGE ROM(HUGE) WARNING
-                    -LEVEL(3) OPTIMIZE(0,SIZE) BROWSE INCDIR(..\..\libraries\zf_common;..\..\libraries\zf_components;..\..\libraries\zf_devic
-                    -e;..\..\libraries\zf_driver;..\user;..\code;..\..\libraries\zf_components\stc32g_usb_lib;..\..\libraries\zf_components\s
-                    -eekfree_assistant) DEBUG PRINT(.\out_file\zf_device_imu660rc.lst) TABS(2) OBJECT(.\out_file\zf_device_imu660rc.obj) 
-
-stmt  level    source
-
-*** ERROR C318 OF ..\..\libraries\zf_device\zf_device_imu660rc.c: can't open file '..\..\libraries\zf_device\zf_device_i
-             -mu660rc.c'
-
-C251 COMPILATION COMPLETE.  0 WARNING(S),  1 ERROR(S)

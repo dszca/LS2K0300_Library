@@ -1,0 +1,140 @@
+{
+  "best_val_acc": 0.895,
+  "best_epoch": 20,
+  "target_acc": 0.9,
+  "reached_target_acc": false,
+  "val_acc_recomputed": 0.8949810206663855,
+  "val_loss_recomputed": 0.2564343588522814,
+  "test_acc": 0.8988479910087103,
+  "test_loss": 0.2513952046825364,
+  "torch_cpu_1thread_ms": 0.5038282719979179,
+  "num_params": 4323,
+  "classes": [
+    "supplies",
+    "vehicles",
+    "weapons"
+  ],
+  "img_size": 48,
+  "width_mult": 0.6,
+  "random_erasing_p": 0.0,
+  "class_weight_mode": "sqrt_inv",
+  "train_class_counts": [
+    22276,
+    13822,
+    20817
+  ],
+  "class_weights": [
+    0.9080036282539368,
+    1.1527118682861328,
+    0.9392843842506409
+  ],
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "channel_order": "rgb",
+  "labels_path": "/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_48_shujuji_shipai_augmix_wsqrt_explosive_boardboost1/labels.txt",
+  "onnx_path": "/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_48_shujuji_shipai_augmix_wsqrt_explosive_boardboost1/model.onnx",
+  "convert_ok": true,
+  "model_type": "3class",
+  "source_dataset": "/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/shujuji/generated_A48_shipai_augmix_20260411_explosive_boardboost1",
+  "resume_from": "/home/rosw/桌面/LS2K0300_Library/LS2K300_Library/Seekfree_LS2K0300_Opensource_Library/project/artifacts_ncnn_48_shujuji_shipai_augmix_wsqrt/best_model.pt",
+  "small15_bigclass_acc": {
+    "firearms_firearms": {
+      "name_cn": "枪械",
+      "total": 510,
+      "correct": 440,
+      "acc": 0.8627450980392157
+    },
+    "explosives_explosive": {
+      "name_cn": "手榴弹",
+      "total": 814,
+      "correct": 687,
+      "acc": 0.8439803439803439
+    },
+    "daggers_dagger": {
+      "name_cn": "匕首",
+      "total": 420,
+      "correct": 367,
+      "acc": 0.8738095238095238
+    },
+    "batons_spontoon": {
+      "name_cn": "警棍",
+      "total": 302,
+      "correct": 282,
+      "acc": 0.9337748344370861
+    },
+    "fire_axes": {
+      "name_cn": "消防斧",
+      "total": 328,
+      "correct": 303,
+      "acc": 0.9237804878048781
+    },
+    "first_aid": {
+      "name_cn": "急救包",
+      "total": 421,
+      "correct": 418,
+      "acc": 0.9928741092636579
+    },
+    "flashlights_flashlight": {
+      "name_cn": "手电筒",
+      "total": 423,
+      "correct": 339,
+      "acc": 0.8014184397163121
+    },
+    "walkie_talkies": {
+      "name_cn": "对讲机",
+      "total": 396,
+      "correct": 370,
+      "acc": 0.9343434343434344
+    },
+    "bulletproof_vests": {
+      "name_cn": "防弹衣",
+      "total": 408,
+      "correct": 384,
+      "acc": 0.9411764705882353
+    },
+    "binoculars_telescope": {
+      "name_cn": "望远镜",
+      "total": 447,
+      "correct": 386,
+      "acc": 0.8635346756152126
+    },
+    "helmets_helmet": {
+      "name_cn": "头盔",
+      "total": 494,
+      "correct": 416,
+      "acc": 0.8421052631578947
+    },
+    "ambulances_ambulance": {
+      "name_cn": "救护车",
+      "total": 369,
+      "correct": 365,
+      "acc": 0.989159891598916
+    },
+    "armored_vehicles": {
+      "name_cn": "装甲车",
+      "total": 350,
+      "correct": 303,
+      "acc": 0.8657142857142858
+    },
+    "fire_trucks": {
+      "name_cn": "消防车",
+      "total": 427,
+      "correct": 415,
+      "acc": 0.9718969555035128
+    },
+    "motorcycles_motorcycle": {
+      "name_cn": "摩托车",
+      "total": 391,
+      "correct": 355,
+      "acc": 0.907928388746803
+    }
+  }
+}
