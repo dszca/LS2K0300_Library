@@ -206,7 +206,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 9000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 13000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -214,12 +214,12 @@ float D_fx_curve; // 弯道方向外环 D（单位：转向量/像素差分）�
 float Speed_Diffen_xishu_curve; // 弯道差速系数（单位：无量纲）：判断为弯道时替代 Speed_Diffen_xishu，越大左右轮速度差越明显
 float k_jia_curve; // 弯道加速侧差速系数（单位：无量纲）：判断为弯道时替代 k_jia，只在普通巡线弯道滞回切换时生效
 float k_jian_curve; // 弯道减速侧差速系数（单位：无量纲）：判断为弯道时替代 k_jian，只在普通巡线弯道滞回切换时生效
-uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
-float g_curve_pid_full_curve_score_px = 31.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
+float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
 float g_curve_pid_blend_alpha = 0.7f; // 分段 PID 低通新值权重（单位：0~1）：只用于 P/D 平滑过渡，越小越稳，越大越跟手
-float g_curve_pid_diff_hysteresis_px = 5.0f; // 分段 PID 差速滞回宽度（单位：像素）：满弯阈值打开，低于 full-hysteresis 后才释放弯道差速档
+float g_curve_pid_diff_hysteresis_px = 6.0f; // 分段 PID 差速滞回宽度（单位：像素）：满弯阈值打开，低于 full-hysteresis 后才释放弯道差速档
 volatile float g_curve_pid_blend_snapshot = 0.0f; // 分段 PID P/D 混合快照（单位：0~1）：0=普通 P/D，1=弯道 P/D
 volatile uint8_t g_curve_diff_active_snapshot = 0; // 弯道差速滞回快照：1=当前普通巡线保持弯道差速档
 uint8_t g_curve_pid_debug_print_enable = 0; // 分段 PID 判断打印开关：1=低频打印直弯判断值，0=关闭；只影响终端输出
@@ -253,10 +253,14 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 100.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 130.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
+uint8_t g_shizi_mid_min_error_enable = 1; // 十字中段最小误差开关：1=在指定里程窗口内按前半段误差方向给最小误差，0=完全旁路
+int g_shizi_mid_min_error_start = 3000; // 十字中段最小误差起始里程（单位：左右编码器绝对步数和）：进入十字后累计到该值开始兜底
+int g_shizi_mid_min_error_end = 8000; // 十字中段最小误差结束里程（单位：左右编码器绝对步数和）：超过后恢复正常误差
+float g_shizi_mid_min_error_px = 25.0f; // 十字中段最小误差幅值（单位：像素）：当前误差过小或反向时，按前半段方向至少给到该值
 
 // 坡道 TOF 状态机参数区：
 // 只在普通巡线进入坡道前触发；TOF 阈值和里程均强依赖实车安装角度，调坡道时优先只改这一组变量。
@@ -277,12 +281,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 9;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 6.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 12;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 9;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 9;//右电机
-float I_fx3 = 6.0;
+float P_fx3 = 12;//右电机12
+float I_fx3 = 9;//9
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -330,11 +334,11 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    30.8f,  // P_fx//18.07  //19.3,19.5，29.3
+    30.9f,  // P_fx//18.07  //19.3,19.5，29.3
     0.1f,   // P_fx2
     155.5f,   // D_fx//14    //38.5,45.5
     0.2f,   // GKD_legacy
-    0.12f,   // P_gyro，//0.2
+    0.13f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
     3.5f,   // D_gyro，//5
     13.0f,   // gyro_target_scale //11
@@ -342,39 +346,39 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.13f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     0.7f,  // k_jia//1
     1.2f,   // k_jian//1
-    140.0f, // aver_Speed
+    150.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    33.0f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
-    160.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
-    0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    0.7f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    37.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    180.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
+    0.16f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
+    0.5f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
     1.2f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
 static TrackPidProfile g_track_pid_profile_roundabout =
 {
-    18.5f, // P_fx//25.5
-    0.1f,  // P_fx2
-    38.5f,  // D_fx
+    20.5f, // P_fx//20.5
+    0.1f,  // P_fx2，0.1
+    80.5f,  // D_fx,
     0.1f,  // GKD_legacy
-    0.15f,  // P_gyro
+    0.13f,  // P_gyro
     0.01f,  // I_gyro
-    3.0f,  // D_gyro
+    3.5f,  // D_gyro
     13.0f, // gyro_target_scale
     29,    // yumao
     0.13f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
-    1.0f,  // k_jia
+    0.9f,  // k_jia
     1.2f,  // k_jian
     85.0f, // aver_Speed
 };
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 800;
-int fuya_dutyR = 800;
+int fuya_dutyL = 850;
+int fuya_dutyR = 850;
 int fuya_dutyL1 = 0;
 int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -1483,6 +1487,7 @@ static void update_segmented_direction_pid_blend()
 
 static float apply_round_min_error(float lateral_error_px); // 圆环2误差修正：超过后半段里程后直接按圆环方向给最小误差下限
 static bool is_round_state2_min_error_ready(); // 圆环2最小误差里程窗口判断：圆环2且超过状态3进入最小里程后生效
+static float apply_shizi_mid_min_error(float lateral_error_px); // 十字中段误差兜底：指定里程窗口内沿前半段误差方向给最小误差
 static float apply_podao_error_limit(float raw_error_px); // 坡道误差限幅：只在坡道状态下限制方向外环输入误差
 static void print_round2_error_debug(float final_error_px, const char* source_tag); // 圆环2误差调试打印：输出圆环方向、控制侧、里程和最终误差
 
@@ -1500,9 +1505,9 @@ void PIDController::get_error(void)
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = 0.0f;              // 中线预瞄模式下当前控制侧没有有效中线时，横向偏差直接清零；边线预瞄由上面的分类/路障边线兜底处理
-        error_last = 0.0f;         // 同步清零上一帧误差，避免后续 D 项继承旧值
-        g_error_snapshot = 0.0f;   // 控制线程读取的误差快照同步清零，保证 5ms 回调拿到安全值
+        error = apply_podao_error_limit(apply_shizi_mid_min_error(0.0f)); // 十字中段即使丢中线也允许按前半段方向给最小误差，其余状态仍为 0
+        error_last = error;         // 同步本帧最终误差，避免十字中段兜底后 D 项拿到旧方向
+        g_error_snapshot = error;   // 控制线程读取的误差快照同步更新，十字兜底不被无效中线分支清掉
         duty = 0;                  // 无有效中线时不输出额外转向差速
         return;
     }
@@ -1520,14 +1525,14 @@ void PIDController::get_error(void)
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = 0.0f;              // 预瞄点异常时直接返回零误差，避免控制层吃到脏坐标
-        error_last = 0.0f;         // 同步清零上一帧误差，防止误差恢复时第一拍 D 项过大
-        g_error_snapshot = 0.0f;   // 控制线程误差快照同步清零
+        error = apply_podao_error_limit(apply_shizi_mid_min_error(0.0f)); // 十字中段预瞄点取不到时给最小误差，避免穿过十字中间突然回正
+        error_last = error;         // 同步本帧最终误差，防止恢复取点时 D 项方向跳变
+        g_error_snapshot = error;   // 控制线程误差快照同步更新
         duty = 0;
         return;
     }
     const float lateral_error_px = (float)preview_x - (LCDW / 2.0f); // 车身横向偏差距离（单位：像素）：向右为正，直接作为方向环误差输入
-    error = apply_podao_error_limit(apply_round_min_error(lateral_error_px)); // 圆环2先套最小误差；坡道状态再把最终误差限制在 ±g_podao_error_limit_px
+    error = apply_podao_error_limit(apply_shizi_mid_min_error(apply_round_min_error(lateral_error_px))); // 圆环2先套最小误差，十字中段再兜底，坡道状态最后限幅
     error_last = error;                                               // 记录本帧误差：保留给后续图像侧判据或调试复用
     g_error_snapshot = error;                                         // 仅在整帧图像处理完成后更新一次快照，保证控制线程读取稳定
     print_round2_error_debug(error, "正常取点");
@@ -3001,7 +3006,6 @@ static bool is_round_state2_min_error_ready()
 {
     return (yuanhuan == 2 && juli > g_round_state3_entry_distance_min); // 圆环2最小误差只看后半段里程门槛，超过后直接启用误差下限
 }
-
 static float apply_round_min_error(float lateral_error_px)
 {
     if(!is_round_state2_min_error_ready())
@@ -3027,6 +3031,46 @@ static float apply_round_min_error(float lateral_error_px)
     }
 
     return lateral_error_px; // 误差方向正确且幅值已经足够时不再放大，避免后半段持续过度内切
+}
+
+static float apply_shizi_mid_min_error(float lateral_error_px)
+{
+    static int shizi_error_dir = 0; // 十字前半段误差方向记忆：1=向右误差，-1=向左误差，0=尚未学到可靠方向
+    const float learn_deadband_px = 15.0f; // 十字方向学习死区（单位：像素）：误差太小时不刷新方向，避免噪声决定中段兜底方向
+
+    if(!g_shizi_mid_min_error_enable || shizi != 1)
+    {
+        shizi_error_dir = 0;
+        return lateral_error_px; // 未处于十字或功能关闭时不改误差，避免影响普通巡线/圆环/路障
+    }
+
+    const int start_distance = (g_shizi_mid_min_error_start > 0) ? g_shizi_mid_min_error_start : 0;
+    const int end_distance = (g_shizi_mid_min_error_end > start_distance) ? g_shizi_mid_min_error_end : start_distance;
+    if(len_shizi < start_distance)
+    {
+        if(lateral_error_px > learn_deadband_px)
+        {
+            shizi_error_dir = 1; // 十字前半段记录右偏方向，中段按同方向给最小误差
+        }
+        else if(lateral_error_px < -learn_deadband_px)
+        {
+            shizi_error_dir = -1; // 十字前半段记录左偏方向，中段按同方向给最小误差
+        }
+        return lateral_error_px; // 前半段只学习方向，不强行改变误差
+    }
+
+    if(len_shizi > end_distance || shizi_error_dir == 0 || g_shizi_mid_min_error_px <= 0.0f)
+    {
+        return lateral_error_px; // 超出窗口、方向未学到或幅值关闭时不兜底
+    }
+
+    const float min_error_px = (shizi_error_dir > 0) ? g_shizi_mid_min_error_px : -g_shizi_mid_min_error_px;
+    if((shizi_error_dir > 0 && lateral_error_px < min_error_px) ||
+       (shizi_error_dir < 0 && lateral_error_px > min_error_px))
+    {
+        return min_error_px; // 中段误差过小或反向时，按前半段方向给最小误差
+    }
+    return lateral_error_px; // 当前误差方向正确且幅值足够时不放大，避免十字中段打角过猛
 }
 
 static float apply_podao_error_limit(float raw_error_px)
