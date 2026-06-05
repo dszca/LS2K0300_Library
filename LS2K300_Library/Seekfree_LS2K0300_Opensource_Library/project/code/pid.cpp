@@ -24,6 +24,10 @@ extern float P_gyro;             // 角速度环P系数：目标角速度误差�
 extern float I_gyro;             // 角速度环I系数：用于消除持续存在的转向角速度静差
 extern float D_gyro;             // 角速度环D系数：抑制角速度环快速振荡
 extern float gyro_target_scale;  // 外环转向量到目标角速度的缩放系数：用于把旧方向环量纲映射到 IMU Z 轴原始计数量纲
+extern float P_gyro_curve;       // 弯道角速度环 P：普通巡线满弯滞回打开后替代 P_gyro
+extern float I_gyro_curve;       // 弯道角速度环 I：普通巡线满弯滞回打开后替代 I_gyro
+extern float D_gyro_curve;       // 弯道角速度环 D：普通巡线满弯滞回打开后替代 D_gyro
+extern float gyro_target_scale_curve; // 弯道目标角速度缩放：普通巡线满弯滞回打开后替代 gyro_target_scale
 extern float g_yaw_rate_target_limit_abs; // 目标角速度绝对值限幅：限制图像外环/手动目标进入 2ms 角速度环前的最大幅值
 extern float g_direction_outer_d_err_limit_px; // 方向外环 D 项单拍误差变化限幅
 extern float P_fx1;              // 速度环P系数(速度误差→PWM增量),左
@@ -46,7 +50,7 @@ extern float Det_True;           // 当前误差(用于显示/调试)
 extern float speed_act;          // 当前速度估计(左右均值)
 
 static float g_last_track_err_8ms = 0.0f; // 8ms 方向外环上一拍误差：仅供方向环 D 项使用，不参与 2ms 内环
-static constexpr float kDirectionErrorDeadbandPx = 1.0f; // 方向外环误差死区（单位：图像横向误差像素）：绝对值小于该值时不输出转向目标，用于抑制直道小误差抖动
+static constexpr float kDirectionErrorDeadbandPx = 0.0f; // 方向外环误差死区（单位：图像横向误差像素）：绝对值小于该值时不输出转向目标，用于抑制直道小误差抖动
 
 static inline float clampf(float v, float lo, float hi) // 浮点限幅函数
 { // 函数体开始
@@ -80,7 +84,7 @@ static inline void reset_track_error_history_8ms(float track_err)
 static inline float calc_i_delta(float err, int pwm_now, int pwm_limit, float ki)
 {
     const float kIntegralDeadband = 0.0f;   // 积分死区（单位：每5ms编码器计数误差）：进入目标附近后停止继续积分
-    const float kIntegralDeltaMax = 4000.0f;    // 15单拍积分最大增量（单位：PWM）：限制 I 项每 2ms 增长速度，避免几百毫秒内顶满
+    const float kIntegralDeltaMax = 4500.0f;    // 15单拍积分最大增量（单位：PWM）：限制 I 项每 2ms 增长速度，避免几百毫秒内顶满
 
     // 正常增量式 PID 的 I 项仍按当前误差直接叠加到本周期增量里，
     // 这里只补充最小必要的死区/限幅/饱和保护，避免 I 项在目标附近还不断把 PWM 往上拱。
@@ -157,7 +161,9 @@ void update_direction_outer_loop_8ms() // 8ms 方向外环：纯跟踪误差 -> 
                                + P_fx2 * track_err * std::fabs(track_err)
                                + D_direction_use * (d_err * kDirectionDScale)); // 外环输出保持原 steer 正负方向约定：正负号继续兼容现有左右轮差速分配
 
-    set_yaw_rate_target_8ms(steer_target * gyro_target_scale); // 外环只产出目标角速度并限幅：避免大误差/高缩放直接给中环过大目标
+    const bool curve_full_active = (g_curve_diff_active_snapshot != 0); // 满弯滞回状态：差速和角速度环参数都按这个状态硬切，避免阈值附近频繁抖动
+    const float gyro_target_scale_use = curve_full_active ? gyro_target_scale_curve : gyro_target_scale; // 目标角速度缩放：只有满弯滞回打开后才切到弯道档
+    set_yaw_rate_target_8ms(steer_target * gyro_target_scale_use); // 外环只产出目标角速度并限幅：避免大误差/高缩放直接给中环过大目标
 }
 
 void IncrementalPIDController::Speed_Measure() // 采样编码器速度(形参保留未用)
@@ -237,8 +243,8 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     const float kGyroDeadband = 5.0f; // 陀螺仪死区（原始计数）：小角速度时屏蔽抖动，避免直道被微小零漂持续扰动
     const float effective_gyro_z = (std::fabs(gyro_z) >= kGyroDeadband) ? gyro_z : 0.0f; // 仅本周期局部生效的角速度：小于死区直接清零，避免无意义布尔比较告警
     const float yaw_rate_err = target_yaw_rate - effective_gyro_z; // 角速度误差=目标角速度-当前角速度：单独联调时可直接验证手动目标是否按正负方向正确生效
-    const float kYawRateIntegralLimit = 800.0f; // 角速度环积分累计上限：防止长时间大弯或 IMU 偏置导致 I 项越积越大
-    const float kYawRateOutputLimit = 7500.0f; // 角速度环 steer 输出上限：避免异常 IMU 数据直接把差速打满
+    const float kYawRateIntegralLimit = 850.0f; // 角速度环积分累计上限：防止长时间大弯或 IMU 偏置导致 I 项越积越大
+    const float kYawRateOutputLimit = 9500.0f; // 角速度环 steer 输出上限：避免异常 IMU 数据直接把差速打满
 
     if(yaw_loop_disabled)
     {
@@ -251,17 +257,20 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
         yaw_rate_err_i = clampf(yaw_rate_err_i, -kYawRateIntegralLimit, kYawRateIntegralLimit); // 限制积分量：避免停车/大偏差后重新起跑时残留过大 I 项
     }
 
+    const bool curve_diff_active = (g_curve_diff_active_snapshot != 0); // 满弯滞回状态：角速度环与差速系数共用同一硬切条件
+    const float P_gyro_use = curve_diff_active ? P_gyro_curve : P_gyro; // 当前角速度环 P：满弯滞回打开后使用弯道档
+    const float I_gyro_use = curve_diff_active ? I_gyro_curve : I_gyro; // 当前角速度环 I：满弯滞回打开后使用弯道档
+    const float D_gyro_use = curve_diff_active ? D_gyro_curve : D_gyro; // 当前角速度环 D：满弯滞回打开后使用弯道档
     float steer = yaw_loop_disabled ? 0.0f :
-                (P_gyro * yaw_rate_err
-                + I_gyro * yaw_rate_err_i
-                + D_gyro * (yaw_rate_err - last_yaw_rate_err)); // 角速度环禁用时不叠加转向差速，其余情况保持原角速度环输出
+                (P_gyro_use * yaw_rate_err
+                + I_gyro_use * yaw_rate_err_i
+                + D_gyro_use * (yaw_rate_err - last_yaw_rate_err)); // 角速度环禁用时不叠加转向差速，其余情况按直道/满弯档输出
     if(!yaw_loop_disabled)
     {
         last_yaw_rate_err = yaw_rate_err; // 保存角速度误差历史值：供下一拍 D 项使用
     }
     steer = clampf(steer, -kYawRateOutputLimit, kYawRateOutputLimit); // steer 限幅：防止 IMU 瞬时尖峰把左右轮目标速度拉爆
 
-    const bool curve_diff_active = (g_curve_diff_active_snapshot != 0); // 差速参数按满弯滞回状态切换，P/D 仍由 8ms 外环按 blend 平滑过渡
     const float speed_diff_xishu_use = curve_diff_active ? Speed_Diffen_xishu_curve : Speed_Diffen_xishu; // 当前差速系数：直道用普通档，满弯用弯道档
     const float k_jia_use = curve_diff_active ? k_jia_curve : k_jia; // 当前加速侧差速系数：只在普通巡线满弯滞回打开后替换
     const float k_jian_use = curve_diff_active ? k_jian_curve : k_jian; // 当前减速侧差速系数：只在普通巡线满弯滞回打开后替换
