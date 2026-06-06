@@ -198,6 +198,12 @@ int chujie = 0;
 uint8 yuanhuan_pid = 0;
 uint8 xunji_pid = 1;
 
+uint8 white_jiansu_yuzhi = 20;
+int jiansu_sudu  = 90;
+int jiansu_licheng = 4000;
+int jiansu_lengque = 8000;
+
+
 float P_fx = 19;// 方向外环 P：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float P_fx2 = 0;// 方向环二次项系数：用于 e*abs(e)*Kp2，大误差时额外增强转向力度
 float D_fx = 1.4;// 方向外环 D：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -1707,7 +1713,10 @@ static uint8_t classification_with_bottom_limit(int x, int y, int k, int bottom_
     }
     return (Pixle[j][i] == 1) ? 0 : 1;                   // 白点返回 0，黑点返回 1，保持原先模板判定约定
 }
-
+uint8 white_jiansu_flag ;
+int jiansu_juli;
+uint8 jiansu_lengque_flag;
+int lengque_juli;
 // 贪心算法求最长白列
 void find_longest_white_column()
 { 
@@ -1732,6 +1741,32 @@ void find_longest_white_column()
             }
         }
     }
+    if(lw<white_jiansu_yuzhi && jiansu_lengque_flag == 0 && white_jiansu_flag == 0)
+    {
+        white_jiansu_flag = 1;
+    }
+}
+void longest_white_column_jiansu()
+{
+if(white_jiansu_flag == 1)
+{
+   jiansu_juli = get_encoder_step_abs_sum();
+
+if(jiansu_juli > jiansu_licheng)
+{
+    white_jiansu_flag = 0;
+    jiansu_juli = 0;
+    jiansu_lengque_flag = 1;
+}
+}
+if(jiansu_lengque_flag==1)
+{
+    lengque_juli = get_encoder_step_abs_sum();
+    if(lengque_juli > jiansu_lengque)
+    {
+        jiansu_lengque_flag = 0;
+    }
+}
 }
 
 uint8_t classification(int x,int y,int k)
@@ -1757,7 +1792,7 @@ static bool find_left_seed_with_retry(float *seed_x, float *seed_y, int *seed_hi
             {
                 const uint8_t cls_now = classification_with_bottom_limit(i, seed_y_now, 6, bottom_limit_y); // 当前候选点的左侧模板分类结果：1=黑白跳变候选，2=越界
                 if(cls_now == 2)
-                {
+               {
                     break;                                   // 当前搜索行已经扫到边界仍没命中，转去更高 10 行继续找，保持你的鲁棒性思路
                 }
                 if(cls_now == 1 &&
@@ -4516,6 +4551,10 @@ static float calc_error_sq_dynamic_speed(float base_speed, bool zebra_should_sto
 //速度决策
 void speed_juece()
 {
+    if()
+    {
+
+    }
     if(g_red_trigger_pid_brake_active)
     {
         g_lateral_acc_speed_limit_last = 0.0f; // 红块刹停不走动态限速：清空波形通道，避免显示上一帧限速残留
