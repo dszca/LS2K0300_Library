@@ -206,7 +206,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 14000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 10000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -231,13 +231,13 @@ int g_curve_pid_debug_print_interval = 60; // 分段 PID 判断打印间隔（�
 
 uint8_t g_assistant_disconnect_direction_outer = 0; // 角速度环单独联调开关：默认 0 走正常跑车主流程；置 1 时才断开 8ms 方向外环，改为上位机手动下发目标角速度
 float g_assistant_yaw_rate_target = 0.0f; // 上位机手动角速度目标：单独联调角速度环时直接替代方向外环输出，允许正负双向调节
-uint8_t g_assistant_speed_loop_tune_enable = 1; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
+uint8_t g_assistant_speed_loop_tune_enable = 0; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
 float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单位：编码器计数/2ms 控制周期口径；仅在速度环单独联调开关置 1 时生效
 
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
 float g_error_sq_speed_deadband_px = 5.0f; // 误差平方兜底项死区阈值（单位：像素，基于当前 160x120 预瞄点横向误差）：小于等于该值时不追加误差兜底降速
 float g_error_sq_speed_gain = 0.04;//0.03f; // 误差平方兜底项增益（单位：速度指令/像素^2）：只作用于超过死区后的横向误差平方项
-float g_error_sq_speed_min_ratio = 0.78; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
+float g_error_sq_speed_min_ratio = 0.8; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
 int g_curve_ff_speed_far_offset = 8; // 曲率前馈远点偏移层数（单位：重采样后点索引，相对当前 yumao）：用于从当前控制线再向前取一个更远点观察前方弯曲趋势
 float g_curve_ff_speed_deadband_px = 1.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
 float g_curve_ff_speed_gain = 0.07f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
@@ -285,12 +285,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 12;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 9;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 12;//右电机12
-float I_fx3 = 9;//9
+float P_fx3 = 4.5;//右电机12
+float I_fx3 = 3.5;//9
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -342,19 +342,19 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    31.9f,  // P_fx//18.07  //19.3,19.5，29.3
+    31.5f,  // P_fx//18.07  //19.3,19.5，29.3
     0.1f,   // P_fx2
     160.5f,   // D_fx//14    //38.5,45.5
     0.2f,   // GKD_legacy
-    0.13f,   // P_gyro，//0.2
+    0.1f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    3.5f,   // D_gyro，//5
+    3.0f,   // D_gyro，//5
     13.0f,   // gyro_target_scale //11
     31,     // yumao，//28
     0.13f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
-    1.0f,   // k_jian//1
-    120.0f, // aver_Speed
+    1.1f,   // k_jian//1
+    110.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -366,8 +366,8 @@ static CurvePidProfile g_track_pid_profile_normal_curve =
     4.5f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
     14.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
     0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    0.7f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
-    1.2f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
+    1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
 static TrackPidProfile g_track_pid_profile_roundabout =
@@ -389,8 +389,8 @@ static TrackPidProfile g_track_pid_profile_roundabout =
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 500;
-int fuya_dutyR = 500;
+int fuya_dutyL = 900;
+int fuya_dutyR = 900;
 int fuya_dutyL1 = 0;
 int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -546,7 +546,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
 #endif
 #ifndef ASSISTANT_SCOPE_UART_ENABLE
-#define ASSISTANT_SCOPE_UART_ENABLE 1 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
+#define ASSISTANT_SCOPE_UART_ENABLE 0 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
 #endif
 #ifndef ASSISTANT_SCOPE_UART_DEVICE
 #define ASSISTANT_SCOPE_UART_DEVICE "/dev/ttyS1" // 无线串口设备节点：ttyS0 通常是系统调试串口，默认使用 ttyS1
