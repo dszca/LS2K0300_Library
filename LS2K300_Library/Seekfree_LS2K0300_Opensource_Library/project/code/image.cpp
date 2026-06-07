@@ -198,8 +198,8 @@ int chujie = 0;
 uint8 yuanhuan_pid = 0;
 uint8 xunji_pid = 1;
 
-uint8 white_jiansu_yuzhi = 20;
-int jiansu_sudu  = 90;
+uint8 white_jiansu_yuzhi = 40;
+int jiansu_sudu  = 60;
 int jiansu_licheng = 4000;
 int jiansu_lengque = 8000;
 
@@ -212,7 +212,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 11000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 9000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -224,7 +224,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -243,10 +243,10 @@ float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
 float g_error_sq_speed_deadband_px = 5.0f; // 误差平方兜底项死区阈值（单位：像素，基于当前 160x120 预瞄点横向误差）：小于等于该值时不追加误差兜底降速
 float g_error_sq_speed_gain = 0.04;//0.03f; // 误差平方兜底项增益（单位：速度指令/像素^2）：只作用于超过死区后的横向误差平方项
-float g_error_sq_speed_min_ratio = 0.8; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
+float g_error_sq_speed_min_ratio = 0.78; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
 int g_curve_ff_speed_far_offset = 8; // 曲率前馈远点偏移层数（单位：重采样后点索引，相对当前 yumao）：用于从当前控制线再向前取一个更远点观察前方弯曲趋势
-float g_curve_ff_speed_deadband_px = 1.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
-float g_curve_ff_speed_gain = 0.07f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
+float g_curve_ff_speed_deadband_px = 0.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
+float g_curve_ff_speed_gain = 0.1f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
 uint8_t g_dynamic_speed_smooth_enable =1; // 动态速度平滑开关：1=在动态控速开启后叠加曲率低通、速度斜坡和姿态不稳禁提速，0=回到逐帧直接速度
 float g_dynamic_speed_curve_filter_alpha = 0.20f; // 曲率低通新值权重（单位：无量纲，0~1）：越小越抗姿态抖动但响应更慢，越大越跟手但更容易速度抖
 float g_dynamic_speed_ramp_down_step = 3.5f; // 4动态速度下降斜坡步长（单位：速度指令/图像帧）：越大入弯压速越快，过大仍可能有下压突变
@@ -263,7 +263,7 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 120.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 90.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
@@ -292,7 +292,7 @@ float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
 float P_fx3 = 4.5;//右电机12
-float I_fx3 = 3.5;//9
+float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -352,21 +352,21 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.05f,   // I_gyro//0.01
     3.1f,   // D_gyro，//5
     13.0f,   // gyro_target_scale //11
-    34,     // yumao，//28
-    0.13f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
+    32,     // yumao，//28
+    0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    110.0f, // aver_Speed
+    100.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    40.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    35.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
     185.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
-    0.14f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
+    0.11f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
     0.05f,  // I_gyro_curve：弯道角速度环 I，默认先等于普通巡线，避免满弯切换时积分手感突变
     3.5f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
-    15.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
+    14.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
     0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
     1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
     1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
@@ -391,8 +391,8 @@ static TrackPidProfile g_track_pid_profile_roundabout =
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 500;
-int fuya_dutyR = 500;
+int fuya_dutyL = 900;
+int fuya_dutyR = 900;
 int fuya_dutyL1 = 0;
 int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -542,7 +542,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -3803,7 +3803,7 @@ void if_shizi()
        if(shizi==1)
        {
        // printf("十字已检测");
-            const int h = 119 - 40; // 十字重搜固定从第 79 行开始：不再根据拐点动态抬高搜线起始高度，便于稳定调试
+            const int h = (len_shizi < 2000) ? (119 - 40) : NORMAL_SEARCH_START_ROW; // 刚进入十字前2000步上移搜线防丢线，之后恢复普通搜线起始行
             g_shizi_corner_idx_debug = -1;  // 固定高度重搜时不再依赖左右拐点索引
             g_shizi_corner_side_debug = 0;  // 固定高度重搜时不再区分左右来源
             g_shizi_search_h_debug = h;     // 记录十字固定重搜高度，便于上位机核对当前是否已切入十字固定搜线逻辑
@@ -4957,7 +4957,6 @@ void ImageProcess(PIDController& pid)
     // 读取按键并更新启动状态机（tuxiang_start / fuya_start）
     key_set();
     image_process();
-    // find_longest_white_column(); // 最长白列兜底暂时停用：函数保留，后续需要恢复时再打开这一行和搜线内 lwline 兜底段
     if(podao == PODAO_NONE)
     {
         if_banmaxian(); // 坡道状态禁止判断斑马线：坡道只保留状态机、速度和误差清零，不让其他元素抢状态
@@ -4975,6 +4974,8 @@ void ImageProcess(PIDController& pid)
     {
         if_luzhang(); // 坡道状态禁止判断路障：坡道只保留状态机、速度和误差清零，不让路障抢状态
     }
+    //find_longest_white_column(); // 最长白列减速兜底：元素状态更新后再判定，避免在圆环/路障/十字/坡道中提前攒 flag
+    //longest_white_column_jiansu(); // 最长白列减速里程推进：每帧累计降速保持和冷却里程，防止 flag 卡住
     if_beep();
     if(!build_podao_mid_from_edges())
     {
