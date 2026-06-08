@@ -270,7 +270,7 @@ int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：�
 
 // 坡道 TOF 状态机参数区：
 // 只在普通巡线进入坡道前触发；TOF 阈值和里程均强依赖实车安装角度，调坡道时优先只改这一组变量。
-uint8_t g_podao_enable = 0; // 坡道检测总开关：1=允许 DL1X 触发坡道状态，0=完全旁路并保持原逆透视流程
+uint8_t g_podao_enable = 1; // 坡道检测总开关：1=允许 DL1X 触发坡道状态，0=完全旁路并保持原逆透视流程
 int g_podao_tof_enter_min = 20; // 坡道触发 TOF 原始距离下限（单位：DL1X in_distance_raw 原始值）：低于该值按无效读数处理
 int g_podao_tof_enter_max = 700; // 坡道触发 TOF 原始距离上限（单位：DL1X in_distance_raw 原始值）：距离落在[min,max]并连续满足才认为检测到坡道
 int g_podao_tof_confirm_frames = 3; // 坡道 TOF 连续确认帧数（单位：图像帧）：越大越抗误触发，但进入坡道会更晚
@@ -279,7 +279,7 @@ int g_podao_on_distance = 6000; // 坡道上保持里程（单位：左右编码
 int g_podao_end_distance = 500; // 结束坡道恢复段里程（单位：左右编码器绝对步数和）：达到后恢复正常逆透视
 int g_podao_min_edge_points = 6; // 坡道左右边线平均生成中线所需最少点数（单位：重采样点）：不足时回退到原中线生成函数
 int g_podao_preview_yumao = 20; // 坡道状态专用预瞄点索引（单位：重采样中线点序号）：只在坡道非逆透视状态下替代普通 yumao
-float g_podao_fixed_speed = 60.0f; // 坡道状态固定速度（单位：编码器计数/控制周期）：坡道检测到、坡道上、结束坡道三段都使用该速度，不走普通动态控速
+float g_podao_fixed_speed = 70.0f; // 坡道状态固定速度（单位：编码器计数/控制周期）：坡道检测到、坡道上、结束坡道三段都使用该速度，不走普通动态控速
 float g_podao_error_limit_px = 10.0f; // 坡道误差限幅（单位：像素）：坡道状态下把方向外环输入误差限制在 ±该值，<=0 表示关闭坡道误差限幅
 uint8_t g_podao_debug_print_enable = 0; // 坡道调试打印开关：1=低频打印坡道状态，0=关闭；只影响终端输出，不改变控制逻辑
 int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：图像帧）：越小越方便观察，越大越不影响实时性
@@ -287,12 +287,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.2;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.2;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 4.5;//右电机12
-float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.2;//右电机12
+float I_fx3 = 3.2;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -4961,7 +4961,7 @@ void ImageProcess(PIDController& pid)
     {
         if_banmaxian(); // 坡道状态禁止判断斑马线：坡道只保留状态机、速度和误差清零，不让其他元素抢状态
     }
-    //if_podao();
+    if_podao();
     search_bianxian();
     //if_qipao();
     if(podao == PODAO_NONE)
