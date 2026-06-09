@@ -199,7 +199,7 @@ uint8 yuanhuan_pid = 0;
 uint8 xunji_pid = 1;
 
 uint8 white_jiansu_yuzhi = 40;
-int jiansu_sudu  = 60;
+int jiansu_sudu  = 80;
 int jiansu_licheng = 4000;
 int jiansu_lengque = 8000;
 
@@ -243,7 +243,7 @@ float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
 float g_error_sq_speed_deadband_px = 5.0f; // 误差平方兜底项死区阈值（单位：像素，基于当前 160x120 预瞄点横向误差）：小于等于该值时不追加误差兜底降速
 float g_error_sq_speed_gain = 0.04;//0.03f; // 误差平方兜底项增益（单位：速度指令/像素^2）：只作用于超过死区后的横向误差平方项
-float g_error_sq_speed_min_ratio = 0.78; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
+float g_error_sq_speed_min_ratio = 0.8; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
 int g_curve_ff_speed_far_offset = 8; // 曲率前馈远点偏移层数（单位：重采样后点索引，相对当前 yumao）：用于从当前控制线再向前取一个更远点观察前方弯曲趋势
 float g_curve_ff_speed_deadband_px = 0.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
 float g_curve_ff_speed_gain = 0.1f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
@@ -287,12 +287,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 4.2;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.2;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.7;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.7;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 4.2;//右电机12
-float I_fx3 = 3.2;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.7;//右电机12
+float I_fx3 = 3.7;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -344,9 +344,9 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    31.5f,  // P_fx//18.07  //19.3,19.5，29.3
+    30.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
     0.1f,   // P_fx2
-    160.5f,   // D_fx//14    //38.5,45.5
+    170.5f,   // D_fx//14    //38.5,45.5，160
     0.2f,   // GKD_legacy
     0.1f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
@@ -356,7 +356,7 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    100.0f, // aver_Speed
+    110.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -4974,8 +4974,8 @@ void ImageProcess(PIDController& pid)
     {
         if_luzhang(); // 坡道状态禁止判断路障：坡道只保留状态机、速度和误差清零，不让路障抢状态
     }
-    //find_longest_white_column(); // 最长白列减速兜底：元素状态更新后再判定，避免在圆环/路障/十字/坡道中提前攒 flag
-    //longest_white_column_jiansu(); // 最长白列减速里程推进：每帧累计降速保持和冷却里程，防止 flag 卡住
+    find_longest_white_column(); // 最长白列减速兜底：元素状态更新后再判定，避免在圆环/路障/十字/坡道中提前攒 flag
+    longest_white_column_jiansu(); // 最长白列减速里程推进：每帧累计降速保持和冷却里程，防止 flag 卡住
     if_beep();
     if(!build_podao_mid_from_edges())
     {
