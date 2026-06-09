@@ -198,8 +198,8 @@ int chujie = 0;
 uint8 yuanhuan_pid = 0;
 uint8 xunji_pid = 1;
 
-uint8 white_jiansu_yuzhi = 40;
-int jiansu_sudu  = 80;
+uint8 white_jiansu_yuzhi = 50;
+int jiansu_sudu  = 60;
 int jiansu_licheng = 4000;
 int jiansu_lengque = 8000;
 
@@ -287,12 +287,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 4.7;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.7;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 4.7;//右电机12
-float I_fx3 = 3.7;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.5;//右电机12
+float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -350,7 +350,7 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.2f,   // GKD_legacy
     0.1f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    3.1f,   // D_gyro，//5
+    3.5f,   // D_gyro，//5
     13.0f,   // gyro_target_scale //11
     32,     // yumao，//28
     0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
@@ -386,13 +386,13 @@ static TrackPidProfile g_track_pid_profile_roundabout =
     0.13f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
     0.9f,  // k_jia
     1.2f,  // k_jian
-    100.0f, // aver_Speed
+    110.0f, // aver_Speed
 };
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 900;
-int fuya_dutyR = 900;
+int fuya_dutyL = 950;
+int fuya_dutyR = 950;
 int fuya_dutyL1 = 0;
 int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
