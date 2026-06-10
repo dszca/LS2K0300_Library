@@ -198,8 +198,8 @@ int chujie = 0;
 uint8 yuanhuan_pid = 0;
 uint8 xunji_pid = 1;
 
-uint8 white_jiansu_yuzhi = 50;
-int jiansu_sudu  = 60;
+uint8 white_jiansu_yuzhi = 15;
+int jiansu_sudu  = 65;
 int jiansu_licheng = 4000;
 int jiansu_lengque = 8000;
 
@@ -243,7 +243,7 @@ float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
 float g_error_sq_speed_deadband_px = 5.0f; // 误差平方兜底项死区阈值（单位：像素，基于当前 160x120 预瞄点横向误差）：小于等于该值时不追加误差兜底降速
 float g_error_sq_speed_gain = 0.04;//0.03f; // 误差平方兜底项增益（单位：速度指令/像素^2）：只作用于超过死区后的横向误差平方项
-float g_error_sq_speed_min_ratio = 0.8; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
+float g_error_sq_speed_min_ratio = 0.76; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
 int g_curve_ff_speed_far_offset = 8; // 曲率前馈远点偏移层数（单位：重采样后点索引，相对当前 yumao）：用于从当前控制线再向前取一个更远点观察前方弯曲趋势
 float g_curve_ff_speed_deadband_px = 0.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
 float g_curve_ff_speed_gain = 0.1f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
@@ -344,13 +344,13 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    30.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    31.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
     0.1f,   // P_fx2
     170.5f,   // D_fx//14    //38.5,45.5，160
     0.2f,   // GKD_legacy
     0.1f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    3.5f,   // D_gyro，//5
+    3.3f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
     32,     // yumao，//28
     0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
@@ -386,13 +386,13 @@ static TrackPidProfile g_track_pid_profile_roundabout =
     0.13f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
     0.9f,  // k_jia
     1.2f,  // k_jian
-    110.0f, // aver_Speed
+    100.0f, // aver_Speed
 };
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 950;
-int fuya_dutyR = 950;
+int fuya_dutyL = 900;
+int fuya_dutyR = 900;
 int fuya_dutyL1 = 0;
 int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -536,7 +536,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_IP
-#define ASSISTANT_IP "10.251.73.125"
+#define ASSISTANT_IP "10.117.42.125"
 #endif
 #ifndef ASSISTANT_PORT
 #define ASSISTANT_PORT 8086
@@ -1710,7 +1710,7 @@ static uint8_t classification_with_bottom_limit(int x, int y, int k, int bottom_
 }
 extern int podao;
 static int get_encoder_step_abs_sum(); // 最长白列减速提前使用该里程 helper，函数体在元素状态机工具区
-uint8 white_jiansu_flag ;
+volatile uint8 white_jiansu_flag ;
 int jiansu_juli;
 uint8 jiansu_lengque_flag;
 int lengque_juli;
@@ -1720,14 +1720,14 @@ void find_longest_white_column()
     const int common_hig = get_common_seed_hig(); // 当前公共搜索高度：用于最长白列兜底中心的扫描行，避免继续引用已删除的旧 hig 变量
     lw = LCDH;
     lwline = 0;
-    for(uint8 i=59; i<105; i+=3)
+    for(uint8 i=50; i<110; i+=3)
     {
         if(Pixle[DISPLAY_HEIGHT-common_hig][i])
         {
             for(int j=DISPLAY_HEIGHT-common_hig; j>=2; j--)
             {
                 //贪心算法求最长白列
-                if((Pixle[j][i]==1 && Pixle[j-1][i]==0 && Pixle[j-2][i]==0) || j<5)
+                if((Pixle[j][i]==1 && Pixle[j-1][i]==0 && Pixle[j-2][i]==0))
                 {
                     if(j<lw)
                     {
@@ -1738,7 +1738,8 @@ void find_longest_white_column()
             }
         }
     }
-    if(lw<white_jiansu_yuzhi && jiansu_lengque_flag == 0 && white_jiansu_flag == 0 && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == 0)
+    //printf("%d\n",lw);
+    if(lw > white_jiansu_yuzhi && jiansu_lengque_flag == 0 && white_jiansu_flag == 0 && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == 0)
     {
         white_jiansu_flag = 1;
     }
@@ -4974,8 +4975,8 @@ void ImageProcess(PIDController& pid)
     {
         if_luzhang(); // 坡道状态禁止判断路障：坡道只保留状态机、速度和误差清零，不让路障抢状态
     }
-    find_longest_white_column(); // 最长白列减速兜底：元素状态更新后再判定，避免在圆环/路障/十字/坡道中提前攒 flag
-    longest_white_column_jiansu(); // 最长白列减速里程推进：每帧累计降速保持和冷却里程，防止 flag 卡住
+    //find_longest_white_column(); // 最长白列减速兜底：元素状态更新后再判定，避免在圆环/路障/十字/坡道中提前攒 flag
+    //longest_white_column_jiansu(); // 最长白列减速里程推进：每帧累计降速保持和冷却里程，防止 flag 卡住
     if_beep();
     if(!build_podao_mid_from_edges())
     {
