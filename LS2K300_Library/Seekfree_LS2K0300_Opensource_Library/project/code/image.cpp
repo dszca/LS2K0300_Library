@@ -103,6 +103,10 @@ float g_luzhang_edge_lost_fallback_error_px = 25.0f;     // 路障沿边线绕�
 #define SOFT_START_STEP_INTERVAL_2MS     8       // 缓启动加拍节拍（单位：2ms 中断次数）：取 2 表示每累计 2 次 2ms 中断才给一次 +1，值越大起步越慢越柔
 #endif
 
+#ifndef LQ_CAMERA_MANUAL_EXPOSURE
+#define LQ_CAMERA_MANUAL_EXPOSURE 100            // 灵眼 Pro 手动曝光值：官方接口建议 20~200，先取中间值，现场按红块和赛道亮度微调
+#endif
+
 static inline void reset_classification_runtime_state()
 {
     g_flag_weapon = 0;             // 武器类标志位清零：关闭推理时不允许旧分类结果残留到控制链
@@ -1573,29 +1577,14 @@ void PIDController::get_error(void)
 //摄像头
 bool initCamera()
 {
-    cap.open(0, cv::CAP_V4L2);
-    if(!cap.isOpened())
-    {
-        cap.open(0);
-    }
-    if(!cap.isOpened())
+    if(!lq_camera.is_cam_opened())
     {
         return false;
     }
-    cap.set(cv::CAP_PROP_FOURCC, cv::VideoWriter::fourcc('Y', 'U', 'Y', '2')); // 摄像头采集格式：YUY2 不经过 MJPG 压缩，更适合观察红块边缘和二值跳变
-    cap.set(cv::CAP_PROP_FRAME_WIDTH, 160);
-    cap.set(cv::CAP_PROP_FRAME_HEIGHT, 120);
-    cap.set(cv::CAP_PROP_FPS, 120);
-    cap.set(cv::CAP_PROP_AUTO_EXPOSURE, 3.0);
-    // 强制切到手动曝光模式：逐飞 UVC 库里约定 1=手动曝光，3=自动曝光。
-    //cap.set(cv::CAP_PROP_AUTO_EXPOSURE, static_cast<double>(UVC_AUTO_EXPOSURE_DISABLE));
-
-    // 手动曝光固定值：单位由当前摄像头驱动决定，这里保持你当前调过的 150 不变。
-   // const double manual_exposure_value = 1500.0;
-   //cap.set(cv::CAP_PROP_EXPOSURE, manual_exposure_value);
-
-    cap.set(cv::CAP_PROP_AUTOFOCUS, 0);  //关闭自动对焦
-
+    if(!lq_camera.set_exposure_manual(LQ_CAMERA_MANUAL_EXPOSURE))
+    {
+        return false;
+    }
 
     frame = cv::Mat(120, 160, CV_8UC3);
     frame2 = cv::Mat(120, 160, CV_8UC3);
@@ -1608,14 +1597,12 @@ bool initCamera()
 
 void image_process()
 {
-    cap >> frame;
-    if (frame.empty()) {
+    if(!lq_camera.get_frame_raw_gray(frame, gray_frame)) {
         // printf("Error: Could not capture frame\n");
         return;
     }
 
     frame.copyTo(frame2); // 当前 frame 与 frame2 已同为 160x120：直接拷贝，避免额外 resize 开销
-    cv::cvtColor(frame2, gray_frame, cv::COLOR_BGR2GRAY);
 #if FAST_PREPROCESS
     // 轻量去噪当前先注释：你要求先把 3x3 降噪关掉，方便确认真正拖慢的是预处理还是别的链路
     // cv::blur(gray_frame, gray_frame, cv::Size(3, 3));
@@ -5097,9 +5084,9 @@ void perform_runtime_shutdown()
     g_gyro_z_snapshot = 0.0f;             // 角速度采样快照清零：便于和真正停车态一致
     frame_ready = 0;                      // 图传帧就绪标志清零：退出时不再尝试发送旧缓存
 
-    if(cap.isOpened())
+    if(lq_camera.is_cam_opened())
     {
-        cap.release(); // 摄像头句柄主动释放：保证登录自动 stop 后再次手动 start 时摄像头设备不会被上一进程残留占用
+        lq_camera.stop_collect(); // 灵眼 Pro 摄像头主动停止采集：避免 stop 后设备句柄等到全局析构才释放
     }
 
     frame.release();                // 原图缓存释放：退出时回收图像主链占用
@@ -5648,22 +5635,20 @@ static void update_red_roi_cache_and_preview()
 
                 const float src_scale_x = (frame2.cols > 0) ? ((float)src->cols / (float)frame2.cols) : 1.0f;
                 const float src_scale_y = (frame2.rows > 0) ? ((float)src->rows / (float)frame2.rows) : 1.0f;
-                cv::Point2f src_pts[4] = {
+                cv::Point2f src_pts[3] = {
                     cv::Point2f(frame2_top_left.x * src_scale_x, frame2_top_left.y * src_scale_y),
                     cv::Point2f(frame2_top_right.x * src_scale_x, frame2_top_right.y * src_scale_y),
-                    cv::Point2f(frame2_bottom_right.x * src_scale_x, frame2_bottom_right.y * src_scale_y),
                     cv::Point2f(frame2_bottom_left.x * src_scale_x, frame2_bottom_left.y * src_scale_y)
                 };
-                cv::Point2f dst_pts[4] = {
+                cv::Point2f dst_pts[3] = {
                     cv::Point2f(0.0f, 0.0f),
                     cv::Point2f((float)roi_w - 1.0f, 0.0f),
-                    cv::Point2f((float)roi_w - 1.0f, (float)roi_h - 1.0f),
                     cv::Point2f(0.0f, (float)roi_h - 1.0f)
                 };
 
                 cv::Mat roi;
-                const cv::Mat transform = cv::getPerspectiveTransform(src_pts, dst_pts);
-                cv::warpPerspective(*src, roi, transform, cv::Size(roi_w, roi_h), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+                const cv::Mat transform = cv::getAffineTransform(src_pts, dst_pts);
+                cv::warpAffine(*src, roi, transform, cv::Size(roi_w, roi_h), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
 
                 float min_box_x = frame2_top_left.x;
                 float max_box_x = frame2_top_left.x;

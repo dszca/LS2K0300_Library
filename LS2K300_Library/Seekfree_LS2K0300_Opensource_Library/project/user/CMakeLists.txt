@@ -87,7 +87,7 @@ list(REMOVE_ITEM DIR_SRCS ${CODE_DIR}/ncnn_runtime.cpp)
 list(REMOVE_ITEM DIR_SRCS ../code/ncnn_runtime.cpp)
 
 add_executable(${PROJECT_NAME} ${DIR_SRCS})
-target_link_libraries(${PROJECT_NAME} ${OpenCV_LIBS})
+target_link_libraries(${PROJECT_NAME} ${CMAKE_CURRENT_LIST_DIR}/../../libraries/zf_device/liblq_camera_ex.a ${OpenCV_LIBS})
 
 if(USE_NCNN_INFER)
     if(NOT EXISTS "${NCNN_INCLUDE_DIR}/ncnn/net.h")
