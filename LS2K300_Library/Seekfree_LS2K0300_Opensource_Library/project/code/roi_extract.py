@@ -13,11 +13,9 @@ ROI 批处理脚本（与整车 image.cpp 当前红块裁剪逻辑对齐）
 
 当前脚本尽量对齐板端 image.cpp 的关键逻辑：
 1. 原图先缩放到 160x120 做红块检测
-2. 离线脚本默认按“边线暂时无效”时的中心带兜底策略搜索红块
-3. 直接按 BGR 纯红阈值生成掩码
-4. 用连通域挑“最靠下且连续”的红块，过滤目标图案里的零散红色
-5. ROI 固定宽高，底边允许把红块本身一起框进去
-6. ROI 坐标再映射回原图裁剪，最后统一缩放到 48x48
+2. 对 160x120 图做 OTSU 二值化，按板端 Pixle 语义找红块上沿黑白跳变
+3. 黑点侧用 BGR 纯红阈值确认红块，记录第一个/最后一个上沿点
+4. 用红块上沿斜率生成倾斜 ROI，透视拉正后缩放到 48x48
 """
 
 from __future__ import annotations
@@ -90,14 +88,150 @@ class RedSearchWindow:
 
 @dataclass
 class RedTriggerComponent:
-    valid: bool   # 是否找到满足条件的底部连续红块
-    minx: int     # 连通域左边界（像素，基于 160x120 检测图）
-    miny: int     # 连通域上边界（像素，基于 160x120 检测图）
-    maxx: int     # 连通域右边界（像素，基于 160x120 检测图）
-    maxy: int     # 连通域下边界（像素，基于 160x120 检测图）
-    area: int     # 连通域面积（像素数）
-    center_x: int # 连通域质心 x（像素，基于 160x120 检测图）
-    center_y: int # 连通域质心 y（像素，基于 160x120 检测图）
+    valid: bool   # 是否找到满足条件的红块上沿
+    minx: int     # 有效上沿点最小 x（像素，基于 160x120 检测图）
+    miny: int     # 有效上沿点最小 y（像素，基于 160x120 检测图）
+    maxx: int     # 有效上沿点最大 x（像素，基于 160x120 检测图）
+    maxy: int     # 有效上沿点最大 y（像素，基于 160x120 检测图）
+    first_y: int  # 从左到右第一个有效上沿点 y（像素，基于 160x120 检测图）
+    last_y: int   # 从左到右最后一个有效上沿点 y（像素，基于 160x120 检测图）
+    area: int     # 有效上沿列数（沿用字段名，便于和板端日志对应）
+    center_x: int # 有效上沿中心 x（像素，基于 160x120 检测图）
+    center_y: int # 有效上沿中心 y（像素，基于 160x120 检测图）
+
+
+DEFAULT_RED_EDGE_SCAN_START_Y = 90
+DEFAULT_RED_EDGE_SCAN_X_MIN = 50
+DEFAULT_RED_EDGE_SCAN_X_MAX = 110
+DEFAULT_RED_EDGE_SCAN_Y_STEP = 2
+DEFAULT_RED_EDGE_BLACK_RUN_MIN = 2
+DEFAULT_RED_EDGE_FIRST_POINT_SCAN_DOWN = 10
+DEFAULT_RED_EDGE_SLOWDOWN_MIN_POINTS = 2
+DEFAULT_RED_EDGE_TRIGGER_MIN_POINTS = 10
+DEFAULT_RED_EDGE_SLOWDOWN_Y_MIN = 5
+DEFAULT_RED_EDGE_TRIGGER_Y_MIN = 30
+DEFAULT_RED_ROI_BOX_W = 35
+DEFAULT_RED_ROI_BOX_H = 30
+DEFAULT_RED_ROI_BOTTOM_MARGIN = 2
+DEFAULT_RED_PURE_R_MIN = 110
+DEFAULT_RED_PURE_G_MAX = 70
+DEFAULT_RED_PURE_B_MAX = 70
+DEFAULT_RED_BODY_GUARD_X_MARGIN = 3
+DEFAULT_RED_BODY_GUARD_TOP_MARGIN = 2
+
+
+def build_binary_image(gray: np.ndarray) -> np.ndarray:
+    thr = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)[1]
+    white_ratio = float(np.count_nonzero(thr)) / float(thr.size) if thr.size else 0.0
+    if white_ratio < 0.02 or white_ratio > 0.98:
+        mean_thr = int(np.mean(gray))
+        thr = cv2.threshold(gray, mean_thr, 255, cv2.THRESH_BINARY)[1]
+    pixle = (thr > 127).astype(np.uint8)
+    pixle[:, 0] = 0
+    pixle[:, 1] = 0
+    pixle[:, -2] = 0
+    pixle[:, -1] = 0
+    return pixle
+
+
+def is_pure_red_pixel_bgr(pixel: np.ndarray, red_r_min: int, red_g_max: int, red_b_max: int) -> bool:
+    b, g, r = int(pixel[0]), int(pixel[1]), int(pixel[2])
+    return r >= red_r_min and g <= red_g_max and b <= red_b_max
+
+
+def is_red_near_binary_upper_edge(src_bgr: np.ndarray, edge_x: int, edge_y: int, red_r_min: int, red_g_max: int, red_b_max: int) -> bool:
+    if edge_x < 0 or edge_x >= src_bgr.shape[1] or edge_y < 0 or edge_y + 1 >= src_bgr.shape[0]:
+        return False
+    return (
+        is_pure_red_pixel_bgr(src_bgr[edge_y, edge_x], red_r_min, red_g_max, red_b_max)
+        or is_pure_red_pixel_bgr(src_bgr[edge_y + 1, edge_x], red_r_min, red_g_max, red_b_max)
+    )
+
+
+def find_red_upper_edge_component(
+    detect_img: np.ndarray,
+    red_r_min: int,
+    red_g_max: int,
+    red_b_max: int,
+    scan_top_cutoff: int,
+    scan_x_min: int,
+    scan_x_max: int,
+    scan_y_step: int,
+    black_run_min: int,
+    first_point_scan_down: int,
+    slowdown_min_points: int,
+    trigger_min_points: int,
+    trigger_y_min: int,
+    slowdown_y_min: int,
+) -> tuple[RedTriggerComponent, RedTriggerComponent]:
+    rows, cols = detect_img.shape[:2]
+    empty = RedTriggerComponent(False, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    if rows <= 0 or cols <= 0:
+        return empty, empty
+
+    pixle = build_binary_image(cv2.cvtColor(detect_img, cv2.COLOR_BGR2GRAY))
+    scan_start_y = clip(scan_top_cutoff, max(black_run_min, 1), rows - 2)
+    scan_top_y = max(black_run_min, 1)
+    x0 = clip(scan_x_min, 1, cols - 2)
+    x1 = clip(scan_x_max, x0, cols - 2)
+    y_step = max(scan_y_step, 1)
+    white_run_min = max(black_run_min, 1)
+    first_point_scan_down = max(first_point_scan_down, 0)
+
+    valid_count = 0
+    first_x = -1
+    last_x = -1
+    first_y = -1
+    last_y = -1
+    min_y = rows - 1
+    max_y = 0
+    sum_x = 0
+    sum_y = 0
+    dynamic_scan_start_y = scan_start_y
+
+    for x in range(x0, x1 + 1):
+        column_scan_start_y = dynamic_scan_start_y
+        if pixle[column_scan_start_y, x] == 0 and (column_scan_start_y <= scan_top_y or pixle[column_scan_start_y - 1, x] == 0):
+            continue
+
+        y = column_scan_start_y
+        while y >= scan_top_y:
+            if pixle[y, x] != 0:
+                y -= y_step
+                continue
+
+            white_run_ok = True
+            for k in range(1, white_run_min + 1):
+                if y - k < 0 or pixle[y - k, x] != 1:
+                    white_run_ok = False
+                    break
+            if not white_run_ok:
+                y -= y_step
+                continue
+
+            if is_red_near_binary_upper_edge(detect_img, x, y, red_r_min, red_g_max, red_b_max):
+                if first_x < 0:
+                    first_x = x
+                    first_y = y
+                    dynamic_scan_start_y = clip(y + first_point_scan_down, scan_top_y, scan_start_y)
+                last_x = x
+                last_y = y
+                min_y = min(min_y, y)
+                max_y = max(max_y, y)
+                sum_x += x
+                sum_y += y
+                valid_count += 1
+            break
+
+    if valid_count <= 0:
+        return empty, empty
+
+    center_x = (first_x + last_x) // 2 if first_x >= 0 and last_x >= first_x else sum_x // valid_count
+    center_y = sum_y // valid_count if valid_count > 0 else (min_y + max_y) // 2
+    candidate = RedTriggerComponent(True, first_x, min_y, last_x, max_y, first_y, last_y, valid_count, center_x, center_y)
+    slowdown = candidate if valid_count >= max(slowdown_min_points, 1) and max_y >= slowdown_y_min else empty
+    trigger = candidate if valid_count >= max(trigger_min_points, 1) and max_y >= trigger_y_min else empty
+    return slowdown, trigger
 
 
 def build_red_search_window(
@@ -150,7 +284,7 @@ def find_bottom_red_trigger_component(
     min_component_h: int,
     trigger_bottom_band: int,
 ) -> RedTriggerComponent:
-    best = RedTriggerComponent(False, 0, 0, 0, 0, 0, 0, 0)
+    best = RedTriggerComponent(False, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     if mask.size == 0:
         return best
 
@@ -197,6 +331,8 @@ def find_bottom_red_trigger_component(
                 top,
                 right,
                 bottom,
+                top,
+                top,
                 area,
                 clip(int(centroids[label, 0] + roi_rect[0] + 0.5), 0, mask.shape[1] - 1),
                 clip(int(centroids[label, 1] + roi_rect[1] + 0.5), 0, mask.shape[0] - 1),
@@ -226,7 +362,17 @@ def extract_roi(
     trigger_bottom_band: int,
     min_component_w: int,
     min_component_h: int,
+    scan_x_min: int,
+    scan_x_max: int,
+    scan_y_step: int,
+    black_run_min: int,
+    first_point_scan_down: int,
+    slowdown_min_points: int,
+    trigger_min_points: int,
+    slowdown_y_min: int,
+    trigger_y_min: int,
 ) -> np.ndarray | None:
+    del red_pixel_min, red_pixel_max, center_min_ratio, center_max_ratio, trigger_bottom_band, min_component_w, min_component_h
     if img is None or img.size == 0:
         return None
 
@@ -235,70 +381,72 @@ def extract_roi(
     if rows <= 0 or cols <= 0:
         return None
 
-    search_window = build_red_search_window(
-        cols=cols,
-        rows=rows,
-        scan_top_cutoff=scan_top_cutoff,
-        center_min_ratio=center_min_ratio,
-        center_max_ratio=center_max_ratio,
-    )
-    mask = build_pure_red_mask(
-        src_bgr=detect_img,
-        window=search_window,
+    _, trigger_comp = find_red_upper_edge_component(
+        detect_img=detect_img,
         red_r_min=red_r_min,
         red_g_max=red_g_max,
         red_b_max=red_b_max,
-    )
-    trigger_comp = find_bottom_red_trigger_component(
-        mask=mask,
-        window=search_window,
-        red_pixel_min=red_pixel_min,
-        red_pixel_max=red_pixel_max,
-        min_component_w=min_component_w,
-        min_component_h=min_component_h,
-        trigger_bottom_band=trigger_bottom_band,
+        scan_top_cutoff=scan_top_cutoff,
+        scan_x_min=scan_x_min,
+        scan_x_max=scan_x_max,
+        scan_y_step=scan_y_step,
+        black_run_min=black_run_min,
+        first_point_scan_down=first_point_scan_down,
+        slowdown_min_points=slowdown_min_points,
+        trigger_min_points=trigger_min_points,
+        trigger_y_min=trigger_y_min,
+        slowdown_y_min=slowdown_y_min,
     )
     if not trigger_comp.valid:
         return None
 
-    center_x = clip(trigger_comp.center_x, 0, cols - 1)     # 红块质心 x：与板端一致，横向框围绕质心展开更稳
-    y1 = clip(trigger_comp.maxy + roi_bottom_margin, 0, rows - 1)  # ROI 底边：把红块本身一起框进去
-    y0 = y1 - roi_height + 1
-    x0 = center_x - roi_width // 2
-    x1 = x0 + roi_width - 1
+    edge_left = np.array([float(trigger_comp.minx), float(trigger_comp.first_y)], dtype=np.float32)
+    edge_right = np.array([float(trigger_comp.maxx), float(trigger_comp.last_y)], dtype=np.float32)
+    edge_vec = edge_right - edge_left
+    edge_len = float(np.linalg.norm(edge_vec))
+    if edge_len < 1.0 or roi_width <= 1 or roi_height <= 1:
+        return None
+    u = edge_vec / edge_len
+    n = np.array([-u[1], u[0]], dtype=np.float32)
+    if n[1] > 0.0:
+        n = -n
 
-    if x0 < 0:
-        x1 -= x0
-        x0 = 0
-    if x1 >= cols:
-        shift = x1 - (cols - 1)
-        x0 -= shift
-        x1 = cols - 1
-    if y0 < 0:
-        y0 = 0
-        y1 = roi_height - 1
-
-    x0 = clip(x0, 0, cols - 1)
-    x1 = clip(x1, 0, cols - 1)
-    y0 = clip(y0, 0, rows - 1)
-    y1 = clip(y1, 0, rows - 1)
-
-    if (x1 - x0 + 1) != roi_width or (y1 - y0 + 1) != roi_height:
-        return None  # 与板端一致：固定框若无法完整落在图内，则本帧放弃
-
-    src_rows, src_cols = img.shape[:2]
-    rx0 = (x0 * src_cols) // cols
-    ry0 = (y0 * src_rows) // rows
-    rx1 = ((x1 + 1) * src_cols + cols - 1) // cols - 1
-    ry1 = ((y1 + 1) * src_rows + rows - 1) // rows - 1
-    rx0 = clip(rx0, 0, src_cols - 1)
-    ry0 = clip(ry0, 0, src_rows - 1)
-    rx1 = clip(rx1, 0, src_cols - 1)
-    ry1 = clip(ry1, 0, src_rows - 1)
-    if rx1 < rx0 or ry1 < ry0:
+    edge_mid = (edge_left + edge_right) * 0.5
+    bottom_mid = edge_mid + n * float(roi_bottom_margin)
+    half_w = (float(roi_width) - 1.0) * 0.5
+    roi_span_h = float(roi_height) - 1.0
+    frame2_pts = np.array(
+        [
+            bottom_mid - u * half_w + n * roi_span_h,
+            bottom_mid + u * half_w + n * roi_span_h,
+            bottom_mid + u * half_w,
+            bottom_mid - u * half_w,
+        ],
+        dtype=np.float32,
+    )
+    if (
+        np.any(frame2_pts[:, 0] < 0.0)
+        or np.any(frame2_pts[:, 0] > float(cols - 1))
+        or np.any(frame2_pts[:, 1] < 0.0)
+        or np.any(frame2_pts[:, 1] > float(rows - 1))
+    ):
         return None
 
-    roi = img[ry0 : ry1 + 1, rx0 : rx1 + 1]
+    src_rows, src_cols = img.shape[:2]
+    src_pts = frame2_pts.copy()
+    src_pts[:, 0] *= float(src_cols) / float(cols)
+    src_pts[:, 1] *= float(src_rows) / float(rows)
+    dst_pts = np.array(
+        [
+            [0.0, 0.0],
+            [float(roi_width) - 1.0, 0.0],
+            [float(roi_width) - 1.0, float(roi_height) - 1.0],
+            [0.0, float(roi_height) - 1.0],
+        ],
+        dtype=np.float32,
+    )
+    transform = cv2.getPerspectiveTransform(src_pts, dst_pts)
+    roi = cv2.warpPerspective(img, transform, (roi_width, roi_height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     if roi.size == 0:
         return None
     roi = cv2.resize(roi, (output_size, output_size), interpolation=cv2.INTER_LINEAR)  # 分类输入固定为 48x48
@@ -325,6 +473,15 @@ def process_class_dir(
     trigger_bottom_band: int,
     min_component_w: int,
     min_component_h: int,
+    scan_x_min: int,
+    scan_x_max: int,
+    scan_y_step: int,
+    black_run_min: int,
+    first_point_scan_down: int,
+    slowdown_min_points: int,
+    trigger_min_points: int,
+    slowdown_y_min: int,
+    trigger_y_min: int,
 ) -> tuple[int, int]:
     dst_dir.mkdir(parents=True, exist_ok=True)
     total = 0
@@ -357,6 +514,15 @@ def process_class_dir(
             trigger_bottom_band=trigger_bottom_band,
             min_component_w=min_component_w,
             min_component_h=min_component_h,
+            scan_x_min=scan_x_min,
+            scan_x_max=scan_x_max,
+            scan_y_step=scan_y_step,
+            black_run_min=black_run_min,
+            first_point_scan_down=first_point_scan_down,
+            slowdown_min_points=slowdown_min_points,
+            trigger_min_points=trigger_min_points,
+            slowdown_y_min=slowdown_y_min,
+            trigger_y_min=trigger_y_min,
         )
         if roi is None:
             continue
@@ -374,23 +540,32 @@ def parse_args():
     parser.add_argument("--dst-root", type=str, default="dataset_roi")
     parser.add_argument("--splits", type=str, default="train,val,test", help="仅当输入本身有 split 时生效")
     parser.add_argument("--flat-as-split", type=str, default="", help="输入没有 split 时，可指定输出到 train/val/test 中的某一个")
-    parser.add_argument("--red-pixel-min", type=int, default=35)
-    parser.add_argument("--red-pixel-max", type=int, default=250)
-    parser.add_argument("--roi-width", type=int, default=40)
-    parser.add_argument("--roi-height", type=int, default=35)
-    parser.add_argument("--roi-bottom-margin", type=int, default=2)
+    parser.add_argument("--red-pixel-min", type=int, default=35, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--red-pixel-max", type=int, default=250, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--roi-width", type=int, default=DEFAULT_RED_ROI_BOX_W)
+    parser.add_argument("--roi-height", type=int, default=DEFAULT_RED_ROI_BOX_H)
+    parser.add_argument("--roi-bottom-margin", type=int, default=DEFAULT_RED_ROI_BOTTOM_MARGIN)
     parser.add_argument("--output-size", type=int, default=48)
     parser.add_argument("--detect-width", type=int, default=160)
     parser.add_argument("--detect-height", type=int, default=120)
-    parser.add_argument("--red-r-min", type=int, default=120)
-    parser.add_argument("--red-g-max", type=int, default=60)
-    parser.add_argument("--red-b-max", type=int, default=60)
-    parser.add_argument("--scan-top-cutoff", type=int, default=24)
-    parser.add_argument("--center-min-ratio", type=float, default=0.25)
-    parser.add_argument("--center-max-ratio", type=float, default=0.75)
-    parser.add_argument("--trigger-bottom-band", type=int, default=100)
-    parser.add_argument("--min-component-w", type=int, default=4)
-    parser.add_argument("--min-component-h", type=int, default=4)
+    parser.add_argument("--red-r-min", type=int, default=DEFAULT_RED_PURE_R_MIN)
+    parser.add_argument("--red-g-max", type=int, default=DEFAULT_RED_PURE_G_MAX)
+    parser.add_argument("--red-b-max", type=int, default=DEFAULT_RED_PURE_B_MAX)
+    parser.add_argument("--scan-top-cutoff", type=int, default=DEFAULT_RED_EDGE_SCAN_START_Y, help="历史参数名保留；当前含义为板端 RED_EDGE_SCAN_START_Y 起扫行")
+    parser.add_argument("--center-min-ratio", type=float, default=0.25, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--center-max-ratio", type=float, default=0.75, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--trigger-bottom-band", type=int, default=100, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--min-component-w", type=int, default=4, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--min-component-h", type=int, default=4, help="旧连通域裁剪参数，当前上沿跳变裁剪不再使用，保留为兼容旧命令")
+    parser.add_argument("--scan-x-min", type=int, default=DEFAULT_RED_EDGE_SCAN_X_MIN)
+    parser.add_argument("--scan-x-max", type=int, default=DEFAULT_RED_EDGE_SCAN_X_MAX)
+    parser.add_argument("--scan-y-step", type=int, default=DEFAULT_RED_EDGE_SCAN_Y_STEP)
+    parser.add_argument("--black-run-min", type=int, default=DEFAULT_RED_EDGE_BLACK_RUN_MIN)
+    parser.add_argument("--first-point-scan-down", type=int, default=DEFAULT_RED_EDGE_FIRST_POINT_SCAN_DOWN)
+    parser.add_argument("--slowdown-min-points", type=int, default=DEFAULT_RED_EDGE_SLOWDOWN_MIN_POINTS)
+    parser.add_argument("--trigger-min-points", type=int, default=DEFAULT_RED_EDGE_TRIGGER_MIN_POINTS)
+    parser.add_argument("--slowdown-y-min", type=int, default=DEFAULT_RED_EDGE_SLOWDOWN_Y_MIN)
+    parser.add_argument("--trigger-y-min", type=int, default=DEFAULT_RED_EDGE_TRIGGER_Y_MIN)
     return parser.parse_args()
 
 
@@ -430,6 +605,15 @@ def main():
                     trigger_bottom_band=args.trigger_bottom_band,
                     min_component_w=args.min_component_w,
                     min_component_h=args.min_component_h,
+                    scan_x_min=args.scan_x_min,
+                    scan_x_max=args.scan_x_max,
+                    scan_y_step=args.scan_y_step,
+                    black_run_min=args.black_run_min,
+                    first_point_scan_down=args.first_point_scan_down,
+                    slowdown_min_points=args.slowdown_min_points,
+                    trigger_min_points=args.trigger_min_points,
+                    slowdown_y_min=args.slowdown_y_min,
+                    trigger_y_min=args.trigger_y_min,
                 )
                 print(f"[{split_name}/{cls_dir.name}] total={total}, roi_ok={ok}")
         return
@@ -462,6 +646,15 @@ def main():
             trigger_bottom_band=args.trigger_bottom_band,
             min_component_w=args.min_component_w,
             min_component_h=args.min_component_h,
+            scan_x_min=args.scan_x_min,
+            scan_x_max=args.scan_x_max,
+            scan_y_step=args.scan_y_step,
+            black_run_min=args.black_run_min,
+            first_point_scan_down=args.first_point_scan_down,
+            slowdown_min_points=args.slowdown_min_points,
+            trigger_min_points=args.trigger_min_points,
+            slowdown_y_min=args.slowdown_y_min,
+            trigger_y_min=args.trigger_y_min,
         )
         dst_key = f"{flat_split_name}/{cls_dir.name}" if flat_split_name else cls_dir.name
         print(f"[{dst_key}] total={total}, roi_ok={ok}")
