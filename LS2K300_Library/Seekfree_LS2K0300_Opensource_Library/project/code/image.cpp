@@ -104,10 +104,6 @@ float g_luzhang_edge_lost_fallback_error_px = 25.0f;     // 路障沿边线绕�
 #define SOFT_START_STEP_INTERVAL_2MS     8       // 缓启动加拍节拍（单位：2ms 中断次数）：取 2 表示每累计 2 次 2ms 中断才给一次 +1，值越大起步越慢越柔
 #endif
 
-#ifndef LQ_CAMERA_MANUAL_EXPOSURE
-#define LQ_CAMERA_MANUAL_EXPOSURE 100            // 灵眼 Pro 手动曝光值：官方接口建议 20~200，先取中间值，现场按红块和赛道亮度微调
-#endif
-
 static inline void reset_classification_runtime_state()
 {
     g_flag_weapon = 0;             // 武器类标志位清零：关闭推理时不允许旧分类结果残留到控制链
@@ -1584,7 +1580,7 @@ bool initCamera()
         g_lq_camera.reset();
         return false;
     }
-    if(!g_lq_camera->set_exposure_manual(LQ_CAMERA_MANUAL_EXPOSURE))
+    if(!g_lq_camera->set_exposure_manual(100)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
     {
         g_lq_camera->stop_collect();
         g_lq_camera.reset();
