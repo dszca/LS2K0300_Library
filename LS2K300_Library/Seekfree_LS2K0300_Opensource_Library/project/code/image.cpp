@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include "zf_common_headfile.hpp"
 #include <opencv2/opencv.hpp>
 #include "image.h"
@@ -12,7 +13,7 @@
 #include "seekfree_assistant_uart_scope.hpp"
 #include "lq_camera_ex.hpp"
 void clean_frame(); // 安全停机输出清零函数前置声明：供 PIT 回调和退出收尾共用
-lq_camera_ex lq_camera(160, 120, 120, LQ_CAMERA_0CPU_MJPG, LQ_CAMERA_PATH); // 灵眼 Pro 摄像头对象：低 CPU 占用 MJPG 模式
+static std::unique_ptr<lq_camera_ex> g_lq_camera; // 灵眼 Pro 摄像头对象：延迟到 initCamera() 创建，避免全局构造阶段提前占用设备
 cv::Mat frame, frame2, gray_frame, compressed, debug_tx_frame, debug_tx_color_frame;  // 图像缓存：原图、缩放图、灰度图、二值图、灰度调试图、彩色调试图
 zf_device_imu imu_dev;                           // 逐飞 IMU 设备对象：复用官方库完成 IMU660/963 自动识别、初始化与原始角速度读取
 zf_device_dl1x podao_tof_dev;                    // 坡道检测 DL1X 测距设备对象：只用于坡道状态机读取距离，不参与普通循迹主流程
@@ -406,8 +407,8 @@ static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前�
 
 int fuya_dutyL = 900;
 int fuya_dutyR = 900;
-int fuya_dutyL1 = 0;
-int fuya_dutyR1 = 0;
+volatile int fuya_dutyL1 = 0;
+volatile int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
 int fuya_dutyR2 = 0;
 const float eps = 1e-6f;
@@ -1577,12 +1578,16 @@ void PIDController::get_error(void)
 //摄像头
 bool initCamera()
 {
-    if(!lq_camera.is_cam_opened())
+    g_lq_camera = std::make_unique<lq_camera_ex>(160, 120, 120, LQ_CAMERA_0CPU_MJPG, LQ_CAMERA_PATH);
+    if(!g_lq_camera || !g_lq_camera->is_cam_opened())
     {
+        g_lq_camera.reset();
         return false;
     }
-    if(!lq_camera.set_exposure_manual(LQ_CAMERA_MANUAL_EXPOSURE))
+    if(!g_lq_camera->set_exposure_manual(LQ_CAMERA_MANUAL_EXPOSURE))
     {
+        g_lq_camera->stop_collect();
+        g_lq_camera.reset();
         return false;
     }
 
@@ -1597,7 +1602,7 @@ bool initCamera()
 
 void image_process()
 {
-    if(!lq_camera.get_frame_raw_gray(frame, gray_frame)) {
+    if(!g_lq_camera || !g_lq_camera->get_frame_raw_gray(frame, gray_frame) || frame.empty() || gray_frame.empty()) {
         // printf("Error: Could not capture frame\n");
         return;
     }
@@ -5084,9 +5089,13 @@ void perform_runtime_shutdown()
     g_gyro_z_snapshot = 0.0f;             // 角速度采样快照清零：便于和真正停车态一致
     frame_ready = 0;                      // 图传帧就绪标志清零：退出时不再尝试发送旧缓存
 
-    if(lq_camera.is_cam_opened())
+    if(g_lq_camera)
     {
-        lq_camera.stop_collect(); // 灵眼 Pro 摄像头主动停止采集：避免 stop 后设备句柄等到全局析构才释放
+        if(g_lq_camera->is_cam_opened())
+        {
+            g_lq_camera->stop_collect(); // 灵眼 Pro 摄像头主动停止采集：避免 stop 后设备句柄等到全局析构才释放
+        }
+        g_lq_camera.reset(); // 立即析构摄像头封装，确保设备句柄随停机流程释放
     }
 
     frame.release();                // 原图缓存释放：退出时回收图像主链占用
