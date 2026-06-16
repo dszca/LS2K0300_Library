@@ -551,7 +551,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_IP
-#define ASSISTANT_IP "10.117.42.125"
+#define ASSISTANT_IP "10.138.100.125"
 #endif
 #ifndef ASSISTANT_PORT
 #define ASSISTANT_PORT 8086
