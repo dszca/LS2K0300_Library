@@ -8,13 +8,14 @@
 #include "image.h"
 #include "pid_select.h"
 #include "curve_pid_hysteresis.hpp"
+#include "red_trigger_component.hpp"
 #include "Rot.h" // 逆透视函数声明：优先复用 Rot.c 中的映射表与矩阵实现
 #include "seekfree_assistant_tcp_debug.hpp"
 #include "seekfree_assistant_uart_scope.hpp"
 #include "lq_camera_ex.hpp"
 void clean_frame(); // 安全停机输出清零函数前置声明：供 PIT 回调和退出收尾共用
 static std::unique_ptr<lq_camera_ex> g_lq_camera; // 灵眼 Pro 摄像头对象：延迟到 initCamera() 创建，避免全局构造阶段提前占用设备
-cv::Mat frame, frame2, gray_frame, compressed, debug_tx_frame, debug_tx_color_frame;  // 图像缓存：原图、缩放图、灰度图、二值图、灰度调试图、彩色调试图
+cv::Mat frame, frame2, gray_frame_full, gray_frame, compressed, debug_tx_frame, debug_tx_color_frame;  // 图像缓存：原图、缩放图、原图灰度、缩放灰度、二值图、灰度调试图、彩色调试图
 zf_device_imu imu_dev;                           // 逐飞 IMU 设备对象：复用官方库完成 IMU660/963 自动识别、初始化与原始角速度读取
 zf_device_dl1x podao_tof_dev;                    // 坡道检测 DL1X 测距设备对象：只用于坡道状态机读取距离，不参与普通循迹主流程
 enum dl1x_device_type_enum podao_tof_type = NO_FIND_DEVICE; // 坡道 TOF 设备类型：NO_FIND_DEVICE 表示未接入或初始化失败，坡道状态机自动旁路
@@ -33,7 +34,7 @@ volatile float g_infer_confidence = 0.0f;       // 最近一次推理置信度�
 volatile uint8_t g_infer_lock = 0;              // 推理锁：一次有效推理后置 1，直到“红块消失+下一个红块触发”才解锁
 volatile float g_main_image_fps = 0.0f;         // 主图像处理帧率（单位：fps）：统计主循环每秒完成多少次整帧图像处理，供逐飞助手波形显示
 volatile uint8_t g_red_roi_preview_active = 0;  // 红块 ROI 框选有效标志：1 表示当前图传应在整帧图像上框出分类裁剪区域
-volatile uint8_t g_red_infer_ready_cache = 0;   // 推理触发缓存标志：1 表示本帧已准备好 48x48 ROI，等待 main.cpp 取走并推理
+volatile uint8_t g_red_infer_ready_cache = 0;   // 推理触发缓存标志：1 表示本帧已准备好 64x64 ROI，等待 main.cpp 取走并推理
 volatile uint8_t g_class_prepare_active = 0;    // 分类准备态标志：红块已稳定触发但 NCNN 结果未生效时置 1，用于提前缩短预瞄减少绕行滞后
 volatile uint8_t g_red_trigger_pid_brake_active = 0; // 红块触发 PID 刹停锁定标志：1=速度目标持续压为 0，程序继续采集/图传/推理，仅用于调试触发距离
 volatile uint8_t g_red_slowdown_active = 0;     // 红块提前减速状态：1=红色白黑跳变有效列数达到减速阈值，速度决策在普通状态下叠加减速系数
@@ -46,15 +47,11 @@ static constexpr float kRoundState2ReadyMinErrorLeftPx = 18.0f; // 左圆环状�
 static constexpr float kRoundState2ReadyMinErrorRightPx = -18.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
 float g_red_slowdown_speed_scale = 0.5f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
 int g_red_slowdown_hold_distance_max = 8000;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
-cv::Mat g_red_roi64_cache;                      // 48x48 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
-int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x（基于 frame2/160x120 坐标系）：仅用于图传调试显示
-int g_red_roi_box_y = 0;                        // 红块 ROI 框选左上角 y（基于 frame2/160x120 坐标系）：仅用于图传调试显示
-int g_red_roi_box_w = 0;                        // 红块 ROI 框选宽度（像素，基于 frame2/160x120）：仅用于图传调试显示
-int g_red_roi_box_h = 0;                        // 红块 ROI 框选高度（像素，基于 frame2/160x120）：仅用于图传调试显示
-volatile uint8_t g_red_body_guard_active = 0;   // 红块本体爬线禁区有效标志：1 表示搜线起点若落到红块本体区域，需要上移重搜
-int g_red_body_guard_x0 = 0;                    // 红块本体禁区左边界 x（基于 frame2/160x120 坐标系）：独立于分类 ROI 外接框
-int g_red_body_guard_x1 = 0;                    // 红块本体禁区右边界 x（基于 frame2/160x120 坐标系）：独立于分类 ROI 外接框
-int g_red_body_guard_y_top = 0;                 // 红块本体重搜阈值 y：仅用于把起点抬到红块上沿上方，不参与禁区命中判断
+cv::Mat g_red_roi64_cache;                      // 64x64 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
+int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x（基于 320x240 原图坐标系）：仅用于彩图传调试显示
+int g_red_roi_box_y = 0;                        // 红块 ROI 框选左上角 y（基于 320x240 原图坐标系）：仅用于彩图传调试显示
+int g_red_roi_box_w = 0;                        // 红块 ROI 框选宽度（像素，基于 320x240 原图坐标系）：仅用于彩图传调试显示
+int g_red_roi_box_h = 0;                        // 红块 ROI 框选高度（像素，基于 320x240 原图坐标系）：仅用于彩图传调试显示
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
 int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
@@ -120,15 +117,11 @@ static inline void reset_classification_runtime_state()
     g_red_roi_preview_active = 0;  // ROI 框显示关闭：图传不再叠加分类裁剪框
     g_red_infer_ready_cache = 0;   // ROI 就绪事件清零：main.cpp 不会再读到待推理缓存
     g_class_prepare_active = 0;    // 分类准备态清零：关闭或复位分类链时不允许旧红块触发继续影响预瞄点
-    g_red_roi64_cache.release();   // 48x48 ROI 缓存释放：减少关闭推理时的无效内存占用
+    g_red_roi64_cache.release();   // 64x64 ROI 缓存释放：减少关闭推理时的无效内存占用
     g_red_roi_box_x = 0;           // ROI 框左上角 x 清零：防止图传残留旧红框
     g_red_roi_box_y = 0;           // ROI 框左上角 y 清零：防止图传残留旧红框
     g_red_roi_box_w = 0;           // ROI 框宽度清零：关闭推理后不再画框
     g_red_roi_box_h = 0;           // ROI 框高度清零：关闭推理后不再画框
-    g_red_body_guard_active = 0;   // 红块本体禁区关闭：退出分类链后不再保护旧红块区域
-    g_red_body_guard_x0 = 0;       // 红块本体禁区左边界清零
-    g_red_body_guard_x1 = 0;       // 红块本体禁区右边界清零
-    g_red_body_guard_y_top = 0;    // 红块本体重搜阈值清零
 }
 void update_big_class_flags(int big_class, float confidence)
 {
@@ -198,6 +191,9 @@ void update_big_class_flags(int big_class)
 int sock;  // 添加socket全局变量定义
 const uint8 LCDH = 120;
 const uint8 LCDW = 160;
+static constexpr int CAMERA_FRAME_W = 320; // 灵眼 Pro 原始彩图宽度：识别 ROI 与彩图传使用原图坐标
+static constexpr int CAMERA_FRAME_H = 240; // 灵眼 Pro 原始彩图高度：识别 ROI 与彩图传使用原图坐标
+static constexpr int CAMERA_TO_TRACK_SCALE = 2; // 原图到循迹图固定 2:1 缩放，保持 160x120 控制链不变
 uint8 Pixle[LCDH][LCDW];
 //SystemDatatype SystemData = { {0.0, 0} };
 int OUT_OF_TRACK_THRESHOLD = 4;//"偏离赛道的阈值"
@@ -264,9 +260,8 @@ float g_dynamic_speed_ramp_up_step = 0.1f; // 动态速度上升斜坡步长（�
 float g_dynamic_speed_unstable_gyro_abs = 2000.0f; // 姿态不稳角速度阈值（单位：IMU Z 原始计数绝对值）：超过后短时间只允许降速不允许提速，过低会长期压速
 float g_dynamic_speed_unstable_error_delta_px = 6.0f; // 姿态不稳误差跳变阈值（单位：像素/图像帧）：误差单帧变化过大时禁止提速，抑制画面晃动导致的速度抽动
 int g_dynamic_speed_unstable_hold_frames = 5; // 姿态不稳禁提速保持帧数（单位：图像帧）：越大越稳但出弯提速越慢，连续急弯建议从 5 帧起步
-uint8_t g_lateral_acc_speed_limit_enable = 0; // 无量纲横向加速度限速开关：1=按曲率/角速度限制弯中最高速度，0=完全旁路保持原动态速度
+uint8_t g_lateral_acc_speed_limit_enable = 0; // 无量纲横向加速度限速开关：1=按曲率限制弯中最高速度，0=完全旁路保持原动态速度
 float g_lateral_acc_curve_ref_px = 18.0f; // 曲率限速参考值（单位：像素）：近远预瞄横向差大于该值时按 sqrt(ref/curve) 压低最高速度，值越小越保守
-float g_lateral_acc_gyro_load_limit = 180000.0f; // 角速度负载限速阈值（单位：速度指令*IMU原始角速度）：当前角速度越大，允许最高速度越低，值越小越保守
 uint8_t g_short_preview_speed_slowdown_enable = 1; // 短线预瞄降速开关：1=当前控制线不够 yumao 预瞄层时在动态控速结果上乘降速系数，0=不额外压速
 float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数（单位：无量纲，0~1）：越小短线弯越保守，过小会明显拖慢出弯和短直道恢复
 
@@ -474,7 +469,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_SCAN_Y_STEP 2     // 红块边缘纵向扫描步长（单位：行）：设为 2 每次上跳两行，降低向上找边界的扫描量
 #endif
 #ifndef RED_EDGE_BLACK_RUN_MIN
-#define RED_EDGE_BLACK_RUN_MIN 2   // 边缘连续像素确认长度（单位：像素行）：分类用于确认红块上方白色间隔，路障用于确认连续黑点
+#define RED_EDGE_BLACK_RUN_MIN 2   // 边缘连续像素确认长度（单位：像素行）：分类/路障均用于确认白黑跳变后的连续黑点
 #endif
 #ifndef RED_EDGE_SLOWDOWN_MIN_POINTS
 #define RED_EDGE_SLOWDOWN_MIN_POINTS 2 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
@@ -495,16 +490,13 @@ static int get_active_tracking_side();
 #define RED_EDGE_REJECT_TRACK_CONNECTED 1 // 红块连接边线排除开关：1=有效红色跳变点贴近当前边线时整块不触发，0=不做边线连接排除
 #endif
 #ifndef RED_EDGE_TRACK_CONNECT_X_GAP
-#define RED_EDGE_TRACK_CONNECT_X_GAP 3 // 红块连接边线横向判定阈值（单位：像素列）：红点与逆透视前原始边线横向距离小于等于该值视为贴边
+#define RED_EDGE_TRACK_CONNECT_X_GAP 1 // 红块连接边线横向判定阈值（单位：像素列）：红点与逆透视前原始边线横向距离小于等于该值视为贴边
 #endif
 #ifndef RED_EDGE_TRACK_CONNECT_Y_GAP
 #define RED_EDGE_TRACK_CONNECT_Y_GAP 3 // 红块连接边线纵向判定阈值（单位：像素行）：只比较候选红点附近的边线点，避免远处边线误排除
 #endif
-#ifndef RED_BODY_GUARD_X_MARGIN
-#define RED_BODY_GUARD_X_MARGIN 3 // 红块本体爬线禁区横向外扩量（单位：像素列）：防止红块边缘检测少一两列时起点仍落进去
-#endif
 #ifndef SAVE_RED_TRIGGER_FULL_FRAME_ONCE
-#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 0 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 160x120 BGR 原图，0=关闭落盘避免影响实时性
+#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 0 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
 #endif
 
 #ifndef RED_TRIGGER_FULL_FRAME_SAVE_PATH
@@ -512,13 +504,13 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef RED_ROI_BOX_W
-#define RED_ROI_BOX_W 35           // 红块触发 ROI 宽度（像素，基于 frame2/160x120）：放大横向范围，避免车身轻微倾斜时目标左右被裁掉
+#define RED_ROI_BOX_W 35           // 红块触发 ROI 宽度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 #ifndef RED_ROI_BOX_H
-#define RED_ROI_BOX_H 30           // 红块触发 ROI 高度（像素，基于 frame2/160x120）：从红块上沿向识别板方向取图，避免把红块裁进去
+#define RED_ROI_BOX_H 35           // 红块触发 ROI 高度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 #ifndef RED_ROI_BOTTOM_MARGIN
-#define RED_ROI_BOTTOM_MARGIN 2    // ROI 底边到红块上沿的白色间隔（像素，基于 frame2/160x120）：值越大，裁剪框越远离红块
+#define RED_ROI_BOTTOM_MARGIN 2    // ROI 底边到红块上沿的白色间隔（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 // ---- 触发节奏参数：决定红块出现多久才触发、多久做一次检测/推理 ----
 #ifndef RED_TRIGGER_MIN_FRAMES
@@ -533,13 +525,13 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 110         // 纯红块最小 R 通道阈值：适当放宽到更深一点的红色，减少因曝光/白平衡波动导致的漏检
+#define RED_PURE_R_MIN 170         // 纯红块最小 R 通道阈值：适当放宽到更深一点的红色，减少因曝光/白平衡波动导致的漏检
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 70         // 纯红块最大 G 通道阈值：放宽绿色容差，兼容相机自动曝光下偏亮的红块
+#define RED_PURE_G_MAX 50         // 纯红块最大 G 通道阈值：放宽绿色容差，兼容相机自动曝光下偏亮的红块
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 70         // 纯红块最大 B 通道阈值：放宽蓝色容差，兼容阴影/白平衡漂移后的红块颜色
+#define RED_PURE_B_MAX 50         // 纯红块最大 B 通道阈值：放宽蓝色容差，兼容阴影/白平衡漂移后的红块颜色
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，优先保证绕行触发时机，不再为省算力牺牲反应速度
@@ -580,15 +572,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_TX_COLOR_ENABLE
-#define ASSISTANT_TX_COLOR_ENABLE 1      // 图传彩色开关：1=优先发送彩色 RGB565 图像，0=发送灰度/二值图像
-#endif
-
-#ifndef ASSISTANT_TX_DRAW_TRACK_OVERLAY
-#define ASSISTANT_TX_DRAW_TRACK_OVERLAY 1 // 图传叠加线开关：0=不画边线/中线，1=继续发送本地叠加后的调试线
-#endif
-
-#ifndef ASSISTANT_TX_SHOW_RED_ROI
-#define ASSISTANT_TX_SHOW_RED_ROI 0       // 红块触发后框选显示开关：1=在整帧图像上框出裁剪区域，0=不显示裁剪框
+#define ASSISTANT_TX_COLOR_ENABLE 0      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
 #endif
 
 #ifndef RED_TRIGGER_BEEP_HOLD_FRAMES
@@ -632,6 +616,10 @@ static int get_active_tracking_side();
 
 #ifndef EDGE_SEED_KEEP_MISS_FRAMES
 #define EDGE_SEED_KEEP_MISS_FRAMES 2       // 起始点记忆保留帧数：连续丢失超过该值后清掉上一帧种子，避免单侧坏种子长期拖偏另一侧搜索
+#endif
+
+#ifndef EDGE_SEED_PAIR_MIN_X_GAP
+#define EDGE_SEED_PAIR_MIN_X_GAP 20        // 左右起点最小横向距离（单位：像素，160x120 坐标）：小于该值时整对起点上移 10 行重搜
 #endif
 
 #undef ELEMENT_STATE_DEBUG
@@ -798,7 +786,7 @@ static void poll_and_apply_assistant_pid_params()
     if(!channel_map_printed)
     {
         channel_map_printed = true;
-        printf("[串口调参] 通道映射: ch1=P_fx1 ch2=I_fx1 ch3=D_fx1 ch4=P_gyro ch5=I_gyro ch6=D_gyro ch7=yaw_target_manual ch8=speed_target_manual\n");
+        //printf("[串口调参] 通道映射: ch1=P_fx1 ch2=I_fx1 ch3=D_fx1 ch4=P_gyro ch5=I_gyro ch6=D_gyro ch7=yaw_target_manual ch8=speed_target_manual\n");
     }
 
     AssistantPidParamBinding bindings[] =
@@ -949,7 +937,7 @@ static void update_main_image_fps_stat()
     if(elapsed_ms >= 1000)
     {
         g_main_image_fps = (elapsed_ms > 0) ? (1000.0f * (float)frame_count / (float)elapsed_ms) : 0.0f; // 过去一段时间内的平均整帧处理速度
-       // printf("[img_fps] %.1f 帧/秒\r\n", g_main_image_fps);                                             // 主图像处理帧率打印：每秒输出一次整套图像主流程实际完成帧数，便于判断红块检测是否拖慢
+        printf("[img_fps] %.1f 帧/秒\r\n", g_main_image_fps);                                              // 主图像处理帧率打印：每秒输出一次整套图像主流程实际完成帧数，便于判断红块检测是否拖慢
         frame_count = 0;                                              // 清零计数器，开始下一秒窗口统计
         last_tick = now;                                              // 更新时间基准
     }
@@ -1036,8 +1024,8 @@ void motor_control_callback1()
     }
     motor_dir_1.set_level(1);
     motor_dir_2.set_level(1);
-    motor_pwm_1.set_duty(4000);//左电机占空比
-    
+   // motor_pwm_1.set_duty(4000);//左电机占空比
+
     //motor_pwm_2.set_duty(4000);//右电机占空比
     motor_pwm_2.set_duty(4000);//右电机占空比
    // printf("占空比设置完成");
@@ -1088,13 +1076,13 @@ void direction_control_callback()
         if(!debug_tx_color_frame.empty())
         {
             image_send_path = "debug_color_rgb565";
-            image_sent = seekfree_assistant_tcp_debug::send_rgb565_160x120(debug_tx_color_frame); // 彩色图传继续走 160x120：保持逐飞助手固定协议尺寸不变
+            image_sent = seekfree_assistant_tcp_debug::send_rgb565_320x240(debug_tx_color_frame); // 彩色图传发送 320x240 原图，便于直接观察识别 ROI
         }
 #else
-        if(!debug_tx_frame.empty())
+        if(!debug_tx_color_frame.empty())
         {
-            image_send_path = "debug_gray";
-            image_sent = seekfree_assistant_tcp_debug::send_gray_160x120(debug_tx_frame);
+            image_send_path = "debug_track_rgb565";
+            image_sent = seekfree_assistant_tcp_debug::send_rgb565_160x120(debug_tx_color_frame); // 160x120 缩放彩图，图像自身承载彩色边线/中线
         }
 #endif
 
@@ -1103,6 +1091,7 @@ void direction_control_callback()
             image_send_path = "fallback_compressed_gray";
             image_sent = seekfree_assistant_tcp_debug::send_gray_160x120(compressed);
         }
+        (void)image_send_path;
         if(image_sent)
         {
             send_ok_count++;
@@ -1574,7 +1563,7 @@ void PIDController::get_error(void)
 //摄像头
 bool initCamera()
 {
-    g_lq_camera = std::make_unique<lq_camera_ex>(160, 120, 120, LQ_CAMERA_0CPU_MJPG, LQ_CAMERA_PATH);
+    g_lq_camera = std::make_unique<lq_camera_ex>(CAMERA_FRAME_W, CAMERA_FRAME_H, 90, LQ_CAMERA_0CPU_MJPG, LQ_CAMERA_PATH);
     if(!g_lq_camera || !g_lq_camera->is_cam_opened())
     {
         g_lq_camera.reset();
@@ -1587,9 +1576,10 @@ bool initCamera()
         return false;
     }
 
-    frame = cv::Mat(120, 160, CV_8UC3);
-    frame2 = cv::Mat(120, 160, CV_8UC3);
-    gray_frame = cv::Mat(120, 160, CV_8UC1);
+    frame = cv::Mat(CAMERA_FRAME_H, CAMERA_FRAME_W, CV_8UC3);
+    frame2 = cv::Mat(LCDH, LCDW, CV_8UC3);
+    gray_frame_full = cv::Mat(CAMERA_FRAME_H, CAMERA_FRAME_W, CV_8UC1);
+    gray_frame = cv::Mat(LCDH, LCDW, CV_8UC1);
     compressed = cv::Mat(LCDH, LCDW, CV_8UC1);
 
     return true;
@@ -1598,12 +1588,13 @@ bool initCamera()
 
 void image_process()
 {
-    if(!g_lq_camera || !g_lq_camera->get_frame_raw_gray(frame, gray_frame) || frame.empty() || gray_frame.empty()) {
+    if(!g_lq_camera || !g_lq_camera->get_frame_raw_gray(frame, gray_frame_full) || frame.empty() || gray_frame_full.empty()) {
         // printf("Error: Could not capture frame\n");
         return;
     }
 
-    frame.copyTo(frame2); // 当前 frame 与 frame2 已同为 160x120：直接拷贝，避免额外 resize 开销
+    cv::resize(frame, frame2, cv::Size(LCDW, LCDH), 0, 0, cv::INTER_AREA);      // 原始 320x240 彩图缩到 160x120，后续巡线和红块减速都用该坐标系
+    cv::resize(gray_frame_full, gray_frame, cv::Size(LCDW, LCDH), 0, 0, cv::INTER_AREA); // 灰度同样缩到 160x120 再二值化，保持 Pixle 和历史巡线坐标一致
 #if FAST_PREPROCESS
     // 轻量去噪当前先注释：你要求先把 3x3 降噪关掉，方便确认真正拖慢的是预处理还是别的链路
     // cv::blur(gray_frame, gray_frame, cv::Size(3, 3));
@@ -1780,8 +1771,6 @@ uint8_t classification(int x,int y,int k)
 
 uint16 L_C,R_C;
 
-static bool is_point_inside_red_body_guard(float point_x, float point_y);
-
 static bool find_left_seed_with_retry(float *seed_x, float *seed_y, int *seed_hig, int max_seed_hig)
 {
     int current_hig = clip(*seed_hig, 1, LCDH - 2);         // 左边线当前实际搜索高度：以你传入的 len 为起点，失败时再单侧上移 10 行
@@ -1795,10 +1784,6 @@ static bool find_left_seed_with_retry(float *seed_x, float *seed_y, int *seed_hi
         {
             for(int16 i = 100; i > 0; i--)
             {
-                if(g_red_body_guard_active && is_point_inside_red_body_guard((float)i, (float)seed_y_now))
-                {
-                    break; // 当前种子已经落入红块本体禁区：不继续用这个起点往下爬，交给上移重搜后的起点
-                }
                 const uint8_t cls_now = classification_with_bottom_limit(i, seed_y_now, 6, bottom_limit_y); // 当前候选点的左侧模板分类结果：1=黑白跳变候选，2=越界
                 if(cls_now == 2)
                {
@@ -1808,7 +1793,8 @@ static bool find_left_seed_with_retry(float *seed_x, float *seed_y, int *seed_hi
                    classification_with_bottom_limit(i + 1, seed_y_now, 6, bottom_limit_y) == 1 &&
                    classification_with_bottom_limit(i + 2, seed_y_now, 6, bottom_limit_y) == 0)
                 {
-                    *seed_x = (float)(i + 2);               // 左边线起始点 x：保持你原先“命中后回写 i+2”的规则
+                    const float candidate_x = (float)(i + 2); // 左边线候选起始点 x：保持你原先“命中后回写 i+2”的规则
+                    *seed_x = candidate_x;                  // 左边线起始点 x：保持你原先“命中后回写 i+2”的规则
                     *seed_y = (float)seed_y_now;            // 左边线起始点 y：记录本次实际命中的搜索行，供后续八邻域单侧爬线使用
                     *seed_hig = current_hig;                // 左边线最终搜索高度：给最长白列/调试逻辑保留本帧真实搜索位置
                     return true;
@@ -1840,10 +1826,6 @@ static bool find_right_seed_with_retry(float *seed_x, float *seed_y, int *seed_h
         {
             for(int16 i = 60; i < LCDW; i++)
             {
-                if(g_red_body_guard_active && is_point_inside_red_body_guard((float)i, (float)seed_y_now))
-                {
-                    break; // 当前种子已经落入红块本体禁区：不继续用这个起点往下爬，交给上移重搜后的起点
-                }
                 const uint8_t cls_now = classification_with_bottom_limit(i, seed_y_now, 2, bottom_limit_y); // 当前候选点的右侧模板分类结果：1=黑白跳变候选，2=越界
                 if(classification_with_bottom_limit(i - 1, seed_y_now, 2, bottom_limit_y) == 2)
                 {
@@ -1853,7 +1835,8 @@ static bool find_right_seed_with_retry(float *seed_x, float *seed_y, int *seed_h
                    classification_with_bottom_limit(i - 1, seed_y_now, 2, bottom_limit_y) == 1 &&
                    classification_with_bottom_limit(i - 2, seed_y_now, 2, bottom_limit_y) == 0)
                 {
-                    *seed_x = (float)(i - 2);               // 右边线起始点 x：保持你原先“命中后回写 i-2”的规则
+                    const float candidate_x = (float)(i - 2); // 右边线候选起始点 x：保持你原先“命中后回写 i-2”的规则
+                    *seed_x = candidate_x;                  // 右边线起始点 x：保持你原先“命中后回写 i-2”的规则
                     *seed_y = (float)seed_y_now;            // 右边线起始点 y：记录本次实际命中的搜索行，供后续八邻域单侧爬线使用
                     *seed_hig = current_hig;                // 右边线最终搜索高度：给最长白列/调试逻辑保留本帧真实搜索位置
                     return true;
@@ -1870,54 +1853,6 @@ static bool find_right_seed_with_retry(float *seed_x, float *seed_y, int *seed_h
 
     *seed_hig = current_hig;                                // 右边线没找到时也把最后尝试的高度写回，便于后续公共调试逻辑保持一致
     return false;
-}
-
-static bool is_point_inside_red_body_guard(float point_x, float point_y)
-{
-    if(g_red_body_guard_active == 0)
-    {
-        return false;
-    }
-
-    const int px = clip((int)(point_x + 0.5f), 0, LCDW - 1);                                       // 当前候选起始点 x（像素，基于 160x120 图像）
-    const int guard_right = clip(g_red_body_guard_x1, 0, LCDW - 1);                                 // 红块本体禁区右边界：独立于分类 ROI 框
-    (void)point_y;
-    return (px >= g_red_body_guard_x0 && px <= guard_right);                                        // 起始点 x 落入红块本体禁区时需要重搜
-}
-
-static bool retry_seed_from_red_body_top(bool is_left_side, float *seed_x, float *seed_y, int *seed_hig, int max_seed_hig)
-{
-    if(seed_x == nullptr || seed_y == nullptr || seed_hig == nullptr)
-    {
-        return false;
-    }
-    if(!is_point_inside_red_body_guard(*seed_x, *seed_y))
-    {
-        return false; // 当前起始点不在红块本体禁区内时，不改你现有正常搜线起点逻辑
-    }
-
-    const int guard_top_y = clip(g_red_body_guard_y_top, 0, LCDH - 2);
-    const int guard_top_seed_hig = clip(LCDH - guard_top_y - 1, 1, LCDH - 2);                  // 与现有 hig 语义一致的重搜高度：供 find_*_seed_with_retry 直接复用
-    if(guard_top_seed_hig <= *seed_hig)
-    {
-        return false; // 当前起始搜索行已经在红块禁区上方时，不重复改起点，避免无意义重搜
-    }
-
-    float retry_seed_x = *seed_x;                                                                 // 重搜得到的新起始点 x：成功时覆盖回主流程
-    float retry_seed_y = *seed_y;                                                                 // 重搜得到的新起始点 y：成功时覆盖回主流程
-    int retry_seed_hig = guard_top_seed_hig;                                                      // 从红块上沿上方开始的新搜索高度：失败时不回写，保证还能退回原起点
-    const bool retry_found = is_left_side ?
-        find_left_seed_with_retry(&retry_seed_x, &retry_seed_y, &retry_seed_hig, max_seed_hig) :
-        find_right_seed_with_retry(&retry_seed_x, &retry_seed_y, &retry_seed_hig, max_seed_hig);
-    if(!retry_found)
-    {
-        return false; // 从红块禁区上方重搜失败时保留原起点：避免单次红块干扰把整侧边线直接搜没
-    }
-
-    *seed_x = retry_seed_x;
-    *seed_y = retry_seed_y;
-    *seed_hig = retry_seed_hig;
-    return true;
 }
 
 static int trace_left_boundary_from_seed(float line[][2], const float seed_x, const float seed_y, bool *first_step_failed);   // 左边线单次爬线入口：给首步失败后的邻近重试辅助函数前向声明
@@ -2433,17 +2368,39 @@ void eight_neighborhood(float L_line[][2], int* Lnum, float R_line[][2], int* Rn
     R_line[0][0] = 0.0f;
     R_line[0][1] = 0.0f;
 
-    left_seed_found = find_left_seed_with_retry(&L_line[0][0], &L_line[0][1], &higl, max_seed_hig);   // 左边线种子搜索：保留你“左侧单独上移 10 行补找”的想法，并修掉中途 break 后不再上移的问题
-    right_seed_found = find_right_seed_with_retry(&R_line[0][0], &R_line[0][1], &higr, max_seed_hig);// 右边线种子搜索：保留你“右侧单独上移 10 行补找”的想法，并修掉中途 break 后不再上移的问题
-    if(left_seed_found)
+    while(true)
     {
-        retry_seed_from_red_body_top(true, &L_line[0][0], &L_line[0][1], &higl, max_seed_hig);        // 红块阈值已到且左起点落在红块本体禁区时，改为从红块上沿上方重新找左边线
-    }
-    if(right_seed_found)
-    {
-        retry_seed_from_red_body_top(false, &R_line[0][0], &R_line[0][1], &higr, max_seed_hig);       // 红块阈值已到且右起点落在红块本体禁区时，改为从红块上沿上方重新找右边线
-    }
+        L_line[0][0] = 0.0f;
+        L_line[0][1] = 0.0f;
+        R_line[0][0] = 0.0f;
+        R_line[0][1] = 0.0f;
 
+        left_seed_found = find_left_seed_with_retry(&L_line[0][0], &L_line[0][1], &higl, max_seed_hig);   // 左边线种子搜索：保留你“左侧单独上移 10 行补找”的想法，并修掉中途 break 后不再上移的问题
+        right_seed_found = find_right_seed_with_retry(&R_line[0][0], &R_line[0][1], &higr, max_seed_hig);// 右边线种子搜索：保留你“右侧单独上移 10 行补找”的想法，并修掉中途 break 后不再上移的问题
+        if(!(left_seed_found && right_seed_found))
+        {
+            break;
+        }
+
+        const float seed_pair_x_gap = fabsf(R_line[0][0] - L_line[0][0]); // 左右起点横向距离：只用 160x120 搜线坐标，不参与红块 320 坐标映射
+        if(seed_pair_x_gap >= EDGE_SEED_PAIR_MIN_X_GAP)
+        {
+            break;
+        }
+        if(higl + 10 > max_seed_hig && higr + 10 > max_seed_hig)
+        {
+            left_seed_found = false;                        // 已到上移上限仍过近：这对起点按没找到处理，避免爬到同一条边/红块
+            right_seed_found = false;
+            L_line[0][0] = 0.0f;
+            L_line[0][1] = 0.0f;
+            R_line[0][0] = 0.0f;
+            R_line[0][1] = 0.0f;
+            break;
+        }
+
+        higl = clip(higl + 10, 1, max_seed_hig);             // 左右起点距离过近：整对起点上移 10 行，复用现有补找思路
+        higr = clip(higr + 10, 1, max_seed_hig);
+    }
     L_C = 0;
     R_C = 0;
     bool left_first_step_failed = false;                                  // 左边线首步失败标志：仅当 i==1 就失效时才允许触发起始点纠偏重试
@@ -3847,6 +3804,7 @@ void if_shizi()
 
 //找边线
 void search_bianxian()
+
 {
     const int main_search_start_row = get_main_search_start_row(); // 本帧主搜线起始行：红块正式触发后临时上移，绕行结束后自动恢复
     if(qipao==0) 
@@ -4309,17 +4267,6 @@ static float apply_lateral_acc_speed_limit(float dynamic_speed, float base_speed
         }
     }
 
-    const float gyro_abs = std::fabs((float)g_gyro_z_snapshot); // 当前实际角速度绝对值（单位：IMU 原始计数）：用于弯中车身响应过大时继续压速度
-    const bool gyro_limit_valid = (g_lateral_acc_gyro_load_limit > 0.0f) && (gyro_abs > 1.0f);
-    if(gyro_limit_valid)
-    {
-        const float gyro_speed_limit = g_lateral_acc_gyro_load_limit / gyro_abs; // 角速度负载限速：角速度越大，允许最高速度越低
-        if(gyro_speed_limit < speed_limit)
-        {
-            speed_limit = gyro_speed_limit;
-        }
-    }
-
     if(speed_limit < min_speed)
     {
         speed_limit = min_speed; // 横向限速仍受统一最低速度比例保护，避免限速叠加后拖到过低影响连续性
@@ -4633,7 +4580,7 @@ static void debug_print_points_array(const char* name, const float pts[][2], int
 #endif
 
 // 按“点序列”绘制折线，直接使用你算法算出的边线点，避免上位机边线缓存对显示造成干扰
-static void draw_polyline_from_points(const float pts[][2], int num, cv::Mat& img, const cv::Scalar& color, int thickness)
+[[maybe_unused]] static void draw_polyline_from_points(const float pts[][2], int num, cv::Mat& img, const cv::Scalar& color, int thickness)
 {
     if(num <= 0)
     {
@@ -4669,7 +4616,7 @@ static void draw_polyline_from_points(const float pts[][2], int num, cv::Mat& im
 }
 
 // 在彩色图传图像上画当前实际参与控制的预瞄点，便于观察纯跟踪误差取点位置
-static void draw_active_preview_point(cv::Mat& img)
+[[maybe_unused]] static void draw_active_preview_point(cv::Mat& img)
 {
     int preview_x = -1; // 预瞄点 x 坐标（像素）
     int preview_y = -1; // 预瞄点 y 坐标（像素）
@@ -4682,36 +4629,19 @@ static void draw_active_preview_point(cv::Mat& img)
     const float scale_y = (LCDH > 0) ? ((float)img.rows / (float)LCDH) : 1.0f;   // 预瞄点 Y 缩放系数：把控制坐标映射到当前图传图像高度
     const int draw_x = clip((int)(preview_x * scale_x + 0.5f), 0, img.cols - 1); // 显示用预瞄点 x：按当前彩图传宽度映射
     const int draw_y = clip((int)(preview_y * scale_y + 0.5f), 0, img.rows - 1); // 显示用预瞄点 y：按当前彩图传高度映射
-    const int outer_radius = (img.cols >= 320) ? 6 : 4;                           // 外圈半径：保留按图像尺寸自适应，便于后续再次切换分辨率
-    const int inner_radius = (img.cols >= 320) ? 2 : 1;                           // 内圈半径：与外圈同步缩放，保证中心点可见
+    const int outer_radius = (img.cols >= 320) ? 5 : 3;                           // 外圈半径：按图像尺寸自适应，160 图传下避免遮住边线细节
 
-    // 外圈白色，内圈黑色，保证在白赛道和黑背景上都能看清
-    cv::circle(img, cv::Point(draw_x, draw_y), outer_radius, cv::Scalar(255, 255, 255), 1);
-    cv::circle(img, cv::Point(draw_x, draw_y), inner_radius, cv::Scalar(0, 0, 0), -1);
-}
-
-// 构建上位机调试底图：直接使用普通二值化图像作为底图，
-// 只叠加逆透视后的边线/中线，方便你同时看原始赛道纹理和控制用坐标结果。
-static void build_debug_tx_gray_background(cv::Mat& dst_gray)
-{
-    if(compressed.empty())
-    {
-        dst_gray.release();
-        return;
-    }
-
-    compressed.copyTo(dst_gray); // 图传底图固定为普通二值化图像，不再做全图逆透视
+    cv::circle(img, cv::Point(draw_x, draw_y), outer_radius, cv::Scalar(255, 0, 255), 1); // 预瞄点：洋红色空心圈，不再叠加黑色内圈
 }
 
 [[maybe_unused]] static void draw_red_roi_box_color(cv::Mat& img)
 {
-#if ASSISTANT_TX_SHOW_RED_ROI
     if(!g_red_roi_preview_active || g_red_roi_box_w <= 0 || g_red_roi_box_h <= 0)
     {
         return;
     }
-    const float scale_x = (LCDW > 0) ? ((float)img.cols / (float)LCDW) : 1.0f;   // ROI 框 X 缩放系数：把 160 列坐标映射到当前彩图传宽度
-    const float scale_y = (LCDH > 0) ? ((float)img.rows / (float)LCDH) : 1.0f;   // ROI 框 Y 缩放系数：把 120 行坐标映射到当前彩图传高度
+    const float scale_x = (CAMERA_FRAME_W > 0) ? ((float)img.cols / (float)CAMERA_FRAME_W) : 1.0f;   // ROI 框 X 缩放系数：当前记录为 320 原图坐标
+    const float scale_y = (CAMERA_FRAME_H > 0) ? ((float)img.rows / (float)CAMERA_FRAME_H) : 1.0f;   // ROI 框 Y 缩放系数：当前记录为 320 原图坐标
     const int draw_x = clip((int)(g_red_roi_box_x * scale_x + 0.5f), 0, img.cols - 1); // ROI 框左上角 x：按当前彩图传宽度映射
     const int draw_y = clip((int)(g_red_roi_box_y * scale_y + 0.5f), 0, img.rows - 1); // ROI 框左上角 y：按当前彩图传高度映射
     const int draw_w = clip((int)(g_red_roi_box_w * scale_x + 0.5f), 1, img.cols - draw_x); // ROI 框宽度：按当前图像尺寸同比映射
@@ -4720,104 +4650,70 @@ static void build_debug_tx_gray_background(cv::Mat& dst_gray)
                   cv::Rect(draw_x, draw_y, draw_w, draw_h),
                   cv::Scalar(0, 0, 255),
                   1); // 红色 ROI 框：红块达阈值后在整帧彩色图上标出分类裁剪区域
-#endif
 }
 
-[[maybe_unused]] static void draw_red_roi_box_gray(cv::Mat& img)
+static void draw_track_overlay_color(cv::Mat& img, float scale_x, float scale_y)
 {
-#if ASSISTANT_TX_SHOW_RED_ROI
-    if(!g_red_roi_preview_active || g_red_roi_box_w <= 0 || g_red_roi_box_h <= 0)
+    for(int i = 0; i < Lnum2; i++)
     {
+        const int x = clip((int)(L_out[i][0] * scale_x + 0.5f), 0, img.cols - 1);
+        const int y = clip((int)(L_out[i][1] * scale_y + 0.5f), 0, img.rows - 1);
+        cv::circle(img, cv::Point(x, y), 1, cv::Scalar(255, 0, 0), -1); // 左边线：蓝色
+    }
+    for(int i = 0; i < Rnum2; i++)
+    {
+        const int x = clip((int)(R_out[i][0] * scale_x + 0.5f), 0, img.cols - 1);
+        const int y = clip((int)(R_out[i][1] * scale_y + 0.5f), 0, img.rows - 1);
+        cv::circle(img, cv::Point(x, y), 1, cv::Scalar(0, 255, 0), -1); // 右边线：绿色
+    }
+    for(int i = 0; i < Lmidnum2 && xunxian_dir == -1; i++)
+    {
+        const int x = clip((int)(Lout_MID[i][0] * scale_x + 0.5f), 0, img.cols - 1);
+        const int y = clip((int)(Lout_MID[i][1] * scale_y + 0.5f), 0, img.rows - 1);
+        cv::circle(img, cv::Point(x, y), 1, cv::Scalar(0, 255, 255), -1); // 当前控制中线：黄色
+    }
+    for(int i = 0; i < Rmidnum2 && xunxian_dir == 1; i++)
+    {
+        const int x = clip((int)(Rout_MID[i][0] * scale_x + 0.5f), 0, img.cols - 1);
+        const int y = clip((int)(Rout_MID[i][1] * scale_y + 0.5f), 0, img.rows - 1);
+        cv::circle(img, cv::Point(x, y), 1, cv::Scalar(0, 255, 255), -1); // 当前控制中线：黄色
+    }
+}
+
+// 生成 160x120 彩色图传调试图：使用缩放后的彩图 frame2，再叠加彩色边线/中线/预瞄点。
+void build_debug_tx_frame_track_color()
+{
+    if(frame2.empty())
+    {
+        debug_tx_color_frame.release();
         return;
     }
-    const float scale_x = (LCDW > 0) ? ((float)img.cols / (float)LCDW) : 1.0f;   // ROI 框 X 缩放系数：便于后续灰度图传尺寸切换时仍能正确显示
-    const float scale_y = (LCDH > 0) ? ((float)img.rows / (float)LCDH) : 1.0f;   // ROI 框 Y 缩放系数：便于后续灰度图传尺寸切换时仍能正确显示
-    const int draw_x = clip((int)(g_red_roi_box_x * scale_x + 0.5f), 0, img.cols - 1); // ROI 框左上角 x：按当前灰度图尺寸映射
-    const int draw_y = clip((int)(g_red_roi_box_y * scale_y + 0.5f), 0, img.rows - 1); // ROI 框左上角 y：按当前灰度图尺寸映射
-    const int draw_w = clip((int)(g_red_roi_box_w * scale_x + 0.5f), 1, img.cols - draw_x); // ROI 框宽度：按当前图像尺寸映射
-    const int draw_h = clip((int)(g_red_roi_box_h * scale_y + 0.5f), 1, img.rows - draw_y); // ROI 框高度：按当前图像尺寸映射
-    cv::rectangle(img,
-                  cv::Rect(draw_x, draw_y, draw_w, draw_h),
-                  cv::Scalar(128),
-                  1); // 灰度/二值图里的 ROI 框：用 128 灰阶，避免纯黑纯白时看不清
-#endif
+    frame2.copyTo(debug_tx_color_frame);
+    draw_track_overlay_color(debug_tx_color_frame, 1.0f, 1.0f);
+    draw_active_preview_point(debug_tx_color_frame);
 }
 
-// 生成彩色图传调试图：底图直接使用摄像头彩色原图缩放结果，
-// 再叠加你算法的左/右边界线与中线，避免“彩色发送但画面仍是二值化底图”的现象。
+// 生成 320x240 彩色图传调试图：底图直接使用摄像头原始彩图，只叠加识别 ROI 框。
 void build_debug_tx_frame_color()
 {
-#if !ASSISTANT_TX_DRAW_TRACK_OVERLAY
     if(frame.empty())
     {
         debug_tx_color_frame.release();
         return;
     }
-    frame.copyTo(debug_tx_color_frame);                                                     // 彩色图传直接使用当前原始帧，当前采集固定 160x120
-    draw_red_roi_box_color(debug_tx_color_frame);                                            // 红块达阈值后只画裁剪框，便于看分类取图区域
-    return;
-#endif
-
-    if(frame.empty() && frame2.empty())
-    {
-        debug_tx_color_frame.release();
-        return;
-    }
-
-    if(!frame.empty())
-    {
-        frame.copyTo(debug_tx_color_frame);                                                       // 优先直接使用当前原始彩色帧，当前采集尺寸与逐飞助手 160x120 协议一致
-    }
-    else
-    {
-        frame2.copyTo(debug_tx_color_frame);                                                      // 原始帧暂时不可用时，退回当前 160x120 彩色工作帧
-    }
-
-    // 直接画“你自己找的边界线”：
-    // 左边界：黄色（BGR: 0,255,255）
-    if(Lnum2 > 0)
-    {
-        draw_polyline_from_points(L_out, Lnum2, debug_tx_color_frame, cv::Scalar(0, 255, 255), 1); // 左边线恢复单像素细线，避免视觉上显得被“加粗”
-    }
-    // 右边界：红色（BGR: 0,0,255）
-    if(Rnum2 > 0)
-    {
-        draw_polyline_from_points(R_out, Rnum2, debug_tx_color_frame, cv::Scalar(0, 0, 255), 1);   // 右边线恢复单像素细线，和左边线保持一致
-    }
-
-    // 中线只显示当前实际参与控制的一条，避免另一条低质量中线误导调试
-    if(xunxian_dir == -1)
-    {
-    draw_polyline_from_points(Lout_MID, Lmidnum2, debug_tx_color_frame, cv::Scalar(255, 255, 0), 1);
-    }
-    else if(xunxian_dir == 1)
-    {
-    draw_polyline_from_points(Rout_MID, Rmidnum2, debug_tx_color_frame, cv::Scalar(255, 0, 0), 1);
-    }
-    // 当前控制实际使用的预瞄点
-    draw_active_preview_point(debug_tx_color_frame);
-    draw_red_roi_box_color(debug_tx_color_frame); // 彩色叠线分支同样补画 ROI 框：否则当前默认配置下虽然框已缓存，但上位机看不到裁剪区域
+    frame.copyTo(debug_tx_color_frame);       // 彩色图传直接使用 320x240 原始帧
+    draw_red_roi_box_color(debug_tx_color_frame); // 彩色图默认画识别 ROI 框，方便直接看识别区域
 }
 
-// 生成上位机图传调试图：底图为二值化结果，叠加边界/中线点
+// 生成上位机图传调试图：底图为 160x120 二值化结果，叠加边线/中线点。
 void build_debug_tx_frame_binary()
 {
-#if !ASSISTANT_TX_DRAW_TRACK_OVERLAY
     if(compressed.empty())
     {
         debug_tx_frame.release();
         return;
     }
     compressed.copyTo(debug_tx_frame);          // 默认灰度/二值图传直接使用当前二值化图像，不再叠加边线/中线
-    draw_red_roi_box_gray(debug_tx_frame);      // 红块达阈值后只画裁剪框，便于看分类取图区域
-    return;
-#endif
-
-    build_debug_tx_gray_background(debug_tx_frame); // 与彩色调试图共用同一坐标系底图，避免灰度兜底时又回到混坐标
-    if(debug_tx_frame.empty())
-    {
-        return;
-    }
 
     // 叠加左右边界点（灰度 0，黑色，和白底二值图对比最强）
     for(int i = 0; i < Lnum2; i++)
@@ -4858,14 +4754,14 @@ void build_debug_tx_frame_binary()
             cv::circle(debug_tx_frame, cv::Point(x, y), 1, cv::Scalar(128), -1);
         }
     }
-    // 标记预瞄点位置（灰度 255，白色空心圈，半径加大，便于观察误差计算点）
+
+    // 标记预瞄点位置（白色空心圈，半径加大，便于观察误差计算点）
     int preview_x = -1; // 当前控制实际使用的预瞄点 x（像素）
     int preview_y = -1; // 当前控制实际使用的预瞄点 y（像素）
     if(get_active_preview_point_xy(&preview_x, &preview_y, true))
-        {
+    {
         cv::circle(debug_tx_frame, cv::Point(preview_x, preview_y), 3, cv::Scalar(255), 1);
     }
-    draw_red_roi_box_gray(debug_tx_frame); // 二值/灰度叠线分支也补画 ROI 框：保持与彩色图传行为一致
 }
 
 void stop_test()
@@ -5033,11 +4929,11 @@ void ImageProcess(PIDController& pid)
     {
         // 图传调试图只在上位机已经连上时才构建，避免未连接时白白做 resize/画框等额外开销
 #if ASSISTANT_TX_COLOR_ENABLE
-        build_debug_tx_frame_color();
-        debug_tx_frame.release();    // 当前只发彩色图，灰度调试图这一帧直接释放，减少无用构图
+        build_debug_tx_frame_color(); // 320x240 原彩图默认只画红色识别框
+        debug_tx_frame.release();     // 当前发彩图，灰度调试图这一帧直接释放，减少无用构图
 #else
-        build_debug_tx_frame_binary();
-        debug_tx_color_frame.release(); // 当前只发灰度图，彩色调试图这一帧直接释放，减少无用 resize
+        build_debug_tx_frame_track_color(); // 160x120 缩放彩图，默认画彩色边线/中线/预瞄点
+        debug_tx_frame.release();           // 当前发 RGB565 彩色二值调试图，灰度缓存不再构建
 #endif
         frame_ready = 1;             // 只有真正准备好了本次要发的图像后才通知回调发送
     }
@@ -5096,25 +4992,53 @@ void perform_runtime_shutdown()
 
     frame.release();                // 原图缓存释放：退出时回收图像主链占用
     frame2.release();               // 缩放图缓存释放：退出时回收图像主链占用
+    gray_frame_full.release();       // 原图灰度缓存释放：退出时回收 320x240 灰度缓存
     gray_frame.release();           // 灰度图缓存释放：退出时回收图像主链占用
     compressed.release();           // 二值图/压缩图缓存释放：退出时回收图像主链占用
     debug_tx_frame.release();       // 灰度图传缓存释放：退出时不保留旧调试帧
     debug_tx_color_frame.release(); // 彩色图传缓存释放：退出时不保留旧调试帧
 }
 
-struct RedTriggerComponent
+struct RedEdgeScanConfig
 {
-    bool valid;    // 是否找到满足“红块上沿跳变点附近为红色”的候选红块
-    int minx;      // 有效红色跳变点最小 x（像素，基于 frame2/160x120）
-    int miny;      // 有效红色跳变点最小 y（像素，基于 frame2/160x120）
-    int maxx;      // 有效红色跳变点最大 x（像素，基于 frame2/160x120）
-    int maxy;      // 有效红色跳变点最大 y（像素，基于 frame2/160x120）
-    int first_y;   // 从左到右第一个有效红块上沿点 y（像素，基于 frame2/160x120）：用于计算上沿斜率
-    int last_y;    // 从左到右最后一个有效红块上沿点 y（像素，基于 frame2/160x120）：用于计算上沿斜率
-    int area;      // 有效红色跳变列数（单位：列）：沿用旧字段名，避免改动后续 ROI 生成结构
-    int center_x;  // 有效红色跳变点中心 x（像素，基于 frame2/160x120）：用于让 ROI 横向跟随红块边界
-    int center_y;  // 有效红色跳变点中心 y（像素，基于 frame2/160x120）：当前主要用于调试和后续扩展
+    int scan_start_y;           // 红块扫描起始行
+    int scan_x_min;             // 红块扫描最小列
+    int scan_x_max;             // 红块扫描最大列
+    int scan_y_step;            // 纵向扫描步长
+    int scan_x_step;            // 横向扫描步长
+    int black_run_min;          // 白黑跳变后连续黑点确认长度
+    int first_point_scan_down;  // 第一个有效点后后续列起扫下移量
+    int slowdown_y_min;         // 减速触发最小纵坐标
+    int trigger_y_min;          // 识别触发最小纵坐标
+    float track_scale_x;        // 当前扫描坐标到 160x120 循迹坐标的 x 缩放
+    float track_scale_y;        // 当前扫描坐标到 160x120 循迹坐标的 y 缩放
 };
+
+static RedEdgeScanConfig make_red_edge_scan_config_160()
+{
+    return {
+        RED_EDGE_SCAN_START_Y,
+        RED_EDGE_SCAN_X_MIN,
+        RED_EDGE_SCAN_X_MAX,
+        (RED_EDGE_SCAN_Y_STEP > 1) ? RED_EDGE_SCAN_Y_STEP : 1,
+        1,
+        (RED_EDGE_BLACK_RUN_MIN > 1) ? RED_EDGE_BLACK_RUN_MIN : 1,
+        (RED_EDGE_FIRST_POINT_SCAN_DOWN > 0) ? RED_EDGE_FIRST_POINT_SCAN_DOWN : 0,
+        RED_EDGE_SLOWDOWN_Y_MIN,
+        RED_EDGE_TRIGGER_Y_MIN,
+        1.0f,
+        1.0f
+    };
+}
+
+static uint8_t get_red_scan_binary_pixel(const cv::Mat* binary_image, int x, int y)
+{
+    if(binary_image != nullptr && !binary_image->empty())
+    {
+        return (binary_image->ptr<uint8_t>(y)[x] > 127) ? 1 : 0;
+    }
+    return Pixle[y][x];
+}
 
 static bool is_pure_red_pixel_bgr(const cv::Vec3b& pixel)
 {
@@ -5142,22 +5066,35 @@ static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge
            is_pure_red_pixel_bgr(black_row_2[edge_x]); // 两个黑点任意一个为纯红就算有效红块边界，减少边缘错位导致的漏检
 }
 
-static bool is_red_near_binary_upper_edge(const cv::Mat& src_bgr, int edge_x, int edge_y)
+static int find_red_upper_edge_y_in_column(const cv::Mat& src_bgr, int edge_x, int red_start_y)
 {
     if(src_bgr.empty())
     {
-        return false;
+        return -1;
     }
-
-    if(edge_x < 0 || edge_x >= src_bgr.cols || edge_y < 0 || edge_y + 1 >= src_bgr.rows)
+    if(edge_x < 0 || edge_x >= src_bgr.cols)
     {
-        return false; // 分类扫描检查“黑-白-白”里的黑点侧，边界不足时不做越界访问
+        return -1;
     }
 
-    const cv::Vec3b* black_row_1 = src_bgr.ptr<cv::Vec3b>(edge_y);     // 红块上沿黑点原图行：对应二值黑白跳变的黑侧
-    const cv::Vec3b* black_row_2 = src_bgr.ptr<cv::Vec3b>(edge_y + 1); // 红块上沿下方黑点原图行：用于抵消二值边界一行错位
-    return is_pure_red_pixel_bgr(black_row_1[edge_x]) ||
-           is_pure_red_pixel_bgr(black_row_2[edge_x]); // 黑点侧任意一行是纯红就算有效红块上沿
+    const int start_y = clip(red_start_y, 0, src_bgr.rows - 1);
+    bool seen_red = false;
+    int top_red_y = -1;
+    for(int y = start_y; y >= 0; --y)
+    {
+        if(is_pure_red_pixel_bgr(src_bgr.at<cv::Vec3b>(y, edge_x)))
+        {
+            seen_red = true;
+            top_red_y = y;
+            continue;
+        }
+        if(seen_red)
+        {
+            return top_red_y; // 从下往上找到红色转非红色前的最后一个红点：作为该列红块上沿
+        }
+    }
+
+    return seen_red ? top_red_y : -1;
 }
 
 static int get_red_edge_connected_side(int edge_x, int edge_y);
@@ -5198,7 +5135,47 @@ static int get_red_edge_connected_side(int edge_x, int edge_y)
     return 0; // 未发现红色跳变点连接当前原始边线
 }
 
+static int get_track_width_at_y_from_raw_edges(int y)
+{
+    if(y < 0 || y >= LCDH)
+    {
+        return -1;
+    }
+
+    int left_x = -1;
+    int right_x = -1;
+    int best_left_y_gap = 1000;
+    int best_right_y_gap = 1000;
+    for(int i = 0; i < Lnum_raw_for_red; i++)
+    {
+        const int ly = (int)(L_line_raw_for_red[i][1] + 0.5f);
+        const int y_gap = std::abs(ly - y);
+        if(y_gap <= RED_EDGE_TRACK_CONNECT_Y_GAP && y_gap < best_left_y_gap)
+        {
+            left_x = (int)(L_line_raw_for_red[i][0] + 0.5f);
+            best_left_y_gap = y_gap;
+        }
+    }
+    for(int i = 0; i < Rnum_raw_for_red; i++)
+    {
+        const int ry = (int)(R_line_raw_for_red[i][1] + 0.5f);
+        const int y_gap = std::abs(ry - y);
+        if(y_gap <= RED_EDGE_TRACK_CONNECT_Y_GAP && y_gap < best_right_y_gap)
+        {
+            right_x = (int)(R_line_raw_for_red[i][0] + 0.5f);
+            best_right_y_gap = y_gap;
+        }
+    }
+    if(left_x < 0 || right_x < 0)
+    {
+        return -1;
+    }
+    return std::abs(right_x - left_x);
+}
+
 static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
+                                                    const cv::Mat* binary_image,
+                                                    const RedEdgeScanConfig& scan_cfg,
                                                     int slowdown_min_points,
                                                     int trigger_min_points,
                                                     RedTriggerComponent* slowdown_best,
@@ -5212,67 +5189,79 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
         return;
     }
 
-    const int white_run_min = (RED_EDGE_BLACK_RUN_MIN > 1) ? RED_EDGE_BLACK_RUN_MIN : 1;             // 红块上方连续白点最小确认长度：异常配置时至少检查 1 行
-    if(src_bgr.cols <= 2 || src_bgr.rows < white_run_min + 2)
+    const int black_run_min = (scan_cfg.black_run_min > 1) ? scan_cfg.black_run_min : 1;             // 白黑跳变后的连续黑点最小确认长度：异常配置时至少检查 1 行
+    if(src_bgr.cols <= 2 || src_bgr.rows < black_run_min + 2)
+    {
+        return;
+    }
+    if(binary_image != nullptr &&
+       (binary_image->empty() || binary_image->cols != src_bgr.cols || binary_image->rows != src_bgr.rows || binary_image->type() != CV_8UC1))
     {
         return;
     }
 
-    const int scan_start_y = clip(RED_EDGE_SCAN_START_Y, white_run_min, src_bgr.rows - 2);           // 扫描起始行（单位：像素行）：从下往上找红块上沿黑白跳变
-    const int scan_top_y = white_run_min;                                                           // 扫描最上边界（单位：像素行）：至少保留连续白点检查需要的行数
-    const int scan_x0 = clip(RED_EDGE_SCAN_X_MIN, 1, src_bgr.cols - 2);                              // 扫描左列（单位：像素列）：默认 50
-    const int scan_x1 = clip(RED_EDGE_SCAN_X_MAX, scan_x0, src_bgr.cols - 2);                        // 扫描右列（单位：像素列）：默认 110
-    const int scan_y_step = (RED_EDGE_SCAN_Y_STEP > 1) ? RED_EDGE_SCAN_Y_STEP : 1;                   // 纵向扫描步长：默认两行一跳，配置异常时退回逐行
-    const int first_point_scan_down = (RED_EDGE_FIRST_POINT_SCAN_DOWN > 0) ? RED_EDGE_FIRST_POINT_SCAN_DOWN : 0; // 第一个有效点后的起扫下移量（单位：像素行）：配置异常时退化为不下移
+    const int scan_start_y = clip(scan_cfg.scan_start_y, black_run_min + 1, src_bgr.rows - 1);       // 扫描起始行（单位：像素行）：从下往上找红块白黑跳变
+    const int scan_top_y = black_run_min;                                                           // 扫描最上边界（单位：像素行）：至少保留连续黑点检查需要的行数
+    const int scan_x0 = clip(scan_cfg.scan_x_min, 1, src_bgr.cols - 2);                              // 扫描左列（单位：像素列）
+    const int scan_x1 = clip(scan_cfg.scan_x_max, scan_x0, src_bgr.cols - 2);                        // 扫描右列（单位：像素列）
+    const int scan_y_step = (scan_cfg.scan_y_step > 1) ? scan_cfg.scan_y_step : 1;                   // 纵向扫描步长：默认两行一跳，配置异常时退回逐行
+    const int scan_x_step = (scan_cfg.scan_x_step > 1) ? scan_cfg.scan_x_step : 1;                   // 横向扫描步长：320 原图路径用 2，阈值可沿用 160 口径
+    const int first_point_scan_down = (scan_cfg.first_point_scan_down > 0) ? scan_cfg.first_point_scan_down : 0; // 第一个有效点后的起扫下移量（单位：像素行）：配置异常时退化为不下移
 
-    int valid_count = 0;                         // 有效红色黑白跳变列数（单位：列）：每列最多计 1 次，作为新触发阈值
+    int valid_count = 0;                         // 有效红色白黑跳变列数（单位：列）：每列最多计 1 次，作为新触发阈值
     int first_x = -1;                             // 从小列数到大列数扫描时，第一个有效红色跳变点 x（单位：像素列）
     int last_x = -1;                              // 从小列数到大列数扫描时，最后一个有效红色跳变点 x（单位：像素列）
-    int first_y = -1;                             // 第一个有效红块上沿点 y（单位：像素行）：与 first_x 一起计算上沿方向
-    int last_y = -1;                              // 最后一个有效红块上沿点 y（单位：像素行）：与 last_x 一起计算上沿方向
+    int first_y = -1;                             // 第一个有效红色白黑跳变点 y（单位：像素行）：后续会用三列上爬结果修正成红块上沿
+    int last_y = -1;                              // 最后一个有效红色白黑跳变点 y（单位：像素行）：后续会用三列上爬结果修正成红块上沿
+    int middle_x = -1;                            // 有效红色跳变点中间列 x：只对 first/middle/last 三列继续上爬找红块上沿，控制算力
+    int middle_y = -1;                            // 有效红色跳变点中间列 y：与 middle_x 配套记录
     int min_y = src_bgr.rows - 1;                 // 有效红色跳变点最上方 y（单位：像素行）：用于记录候选纵向范围
     int max_y = 0;                                // 有效红色跳变点最下方 y（单位：像素行）：用于阈值判断和调试打印
     int sum_x = 0;                                // 有效跳变点 x 坐标累加值（单位：像素列）：用于中心估计兜底
     int sum_y = 0;                                // 有效跳变点 y 坐标累加值（单位：像素行）：用于中心估计兜底
+    int hit_x[CAMERA_FRAME_W] = {0};              // 有效红色白黑跳变列缓存：扫完后精确取 first/middle/last 三列上爬
+    int hit_y[CAMERA_FRAME_W] = {0};              // 有效红色白黑跳变行缓存：与 hit_x 一一对应
     int dynamic_scan_start_y = scan_start_y;       // 当前列实际起扫行（单位：像素行）：找到第一个有效点后下移到该点下方 10 行，减少后续纵向搜索
     bool red_connected_to_track_edge = false;      // 当前候选红色块是否连接边线：一旦贴边，整块按路障特征排除
 
-    for(int x = scan_x0; x <= scan_x1; x++)
+    for(int x = scan_x0; x <= scan_x1; x += scan_x_step)
     {
-        int column_scan_start_y = dynamic_scan_start_y; // 当前列实际起扫行：正常应从白色赛道/红块下方开始向上找红块上沿
-        if(Pixle[column_scan_start_y][x] == 0)
+        int column_scan_start_y = dynamic_scan_start_y; // 当前列实际起扫行：正常应从白色赛道/红块下方开始向上找红块白黑跳变
+        if(get_red_scan_binary_pixel(binary_image, x, column_scan_start_y) == 0)
         {
-            if(column_scan_start_y <= scan_top_y || Pixle[column_scan_start_y - 1][x] == 0)
+            if(column_scan_start_y <= scan_top_y || get_red_scan_binary_pixel(binary_image, x, column_scan_start_y - 1) == 0)
             {
                 continue; // 起点和上一行都是黑色：当前列大概率已经落在异常黑块内部，直接换下一列减少无效扫描
             }
-            // 起点黑但上一行是白时，当前点本身可能就是红块上沿黑侧，保留当前行继续检查“黑白白”。
+            column_scan_start_y--; // 起点黑但上一行是白：上移到白侧，兼容边缘抖动
         }
 
         for(int y = column_scan_start_y; y >= scan_top_y; y -= scan_y_step)
         {
-            if(Pixle[y][x] != 0)
+            if(get_red_scan_binary_pixel(binary_image, x, y) != 1)
             {
-                continue; // 当前点不是黑点，不可能是红块上沿“黑到白”边界的黑侧
+                continue; // 当前点不是白点，不能作为“白黑黑”的白侧边界
             }
 
-            bool white_run_ok = true; // 当前黑点上方是否有足够连续白点：用于确认红块上沿和识别板之间的白色间隔
-            for(int k = 1; k <= white_run_min; k++)
+            bool black_run_ok = true; // 当前白点上方是否有足够连续黑点：用于确认红块本体
+            for(int k = 1; k <= black_run_min; k++)
             {
-                if((y - k) < 0 || Pixle[y - k][x] != 1)
+                if((y - k) < 0 || get_red_scan_binary_pixel(binary_image, x, y - k) != 0)
                 {
-                    white_run_ok = false;
+                    black_run_ok = false;
                     break;
                 }
             }
-            if(!white_run_ok)
+            if(!black_run_ok)
             {
                 continue;
             }
 
-            if(is_red_near_binary_upper_edge(src_bgr, x, y))
+            if(is_red_near_binary_edge(src_bgr, x, y))
             {
-                if(is_red_edge_connected_to_track_edge(x, y))
+                const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
+                const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
+                if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
                 {
                     red_connected_to_track_edge = true; // 红色点贴近当前边线，说明更像红色路障连接边线，后面整块不触发分类
                 }
@@ -5284,13 +5273,18 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
                 }
                 last_x = x;      // 按列从小到大扫描，持续更新最后一次命中的有效点作为右边界
                 last_y = y;      // 同步记录右边界上沿 y，用于估计识别板倾斜方向
+                if(valid_count < CAMERA_FRAME_W)
+                {
+                    hit_x[valid_count] = x;
+                    hit_y[valid_count] = y;
+                }
                 if(y < min_y) min_y = y;
                 if(y > max_y) max_y = y;
                 sum_x += x;
                 sum_y += y;
                 valid_count++;
             }
-            break; // 每一列只取第一个黑到白边界，保持和最长白列同类的低算力扫描方式
+            break; // 每一列只取第一个白黑跳变点，保持低算力扫描方式
         }
     }
 
@@ -5301,6 +5295,31 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
     if(red_connected_to_track_edge)
     {
         return; // 红色候选块连接当前边线：通常是红色路障，不生成 ROI、不减速、不触发 NCNN 分类
+    }
+
+    if(middle_x < 0)
+    {
+        const int middle_idx = clip(valid_count / 2, 0, valid_count - 1);
+        middle_x = hit_x[middle_idx];
+        middle_y = hit_y[middle_idx];
+    }
+
+    const int upper_first_y = find_red_upper_edge_y_in_column(src_bgr, first_x, first_y - 1);
+    const int upper_middle_y = find_red_upper_edge_y_in_column(src_bgr, middle_x, middle_y - 1);
+    const int upper_last_y = find_red_upper_edge_y_in_column(src_bgr, last_x, last_y - 1);
+    if(upper_first_y < 0 || upper_last_y < 0)
+    {
+        return; // 左右两列找不到红色转非红色上沿时，不生成 ROI，避免继续用红块下沿误裁
+    }
+
+    first_y = upper_first_y;
+    last_y = upper_last_y;
+    min_y = first_y < last_y ? first_y : last_y;
+    max_y = first_y > last_y ? first_y : last_y;
+    if(upper_middle_y >= 0)
+    {
+        if(upper_middle_y < min_y) min_y = upper_middle_y;
+        if(upper_middle_y > max_y) max_y = upper_middle_y;
     }
 
     const int center_x = (first_x >= 0 && last_x >= first_x) ? ((first_x + last_x) / 2) : (sum_x / valid_count); // ROI 横向中心：优先用左右有效点范围，缺省时用均值
@@ -5320,11 +5339,11 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
 
     const int safe_slowdown_points = (slowdown_min_points > 0) ? slowdown_min_points : 1; // 减速触发最少有效列数：避免配置为 0 后任意噪点都触发
     const int safe_trigger_points = (trigger_min_points > 0) ? trigger_min_points : 1;    // 推理触发最少有效列数：避免配置为 0 后任意噪点都触发
-    if(slowdown_best && valid_count >= safe_slowdown_points && max_y >= RED_EDGE_SLOWDOWN_Y_MIN)
+    if(slowdown_best && valid_count >= safe_slowdown_points && max_y >= scan_cfg.slowdown_y_min)
     {
         *slowdown_best = candidate; // 有效列数达标且纵坐标足够靠下：只压速度，不直接触发推理
     }
-    if(trigger_best && valid_count >= safe_trigger_points && max_y >= RED_EDGE_TRIGGER_Y_MIN)
+    if(trigger_best && valid_count >= safe_trigger_points && max_y >= scan_cfg.trigger_y_min)
     {
         *trigger_best = candidate; // 有效列数达标且纵坐标足够靠下：后续复用现有 ROI/推理节奏
     }
@@ -5395,22 +5414,24 @@ static int find_luzhang_red_connected_dir()
         }
     }
 
-    return (max_connected_y > y_min) ? max_connected_side : 0; // 只有最大红点纵坐标超过阈值才进入路障，防止远处红色贴边过早触发
+    if(max_connected_y <= y_min)
+    {
+        return 0; // 只有最大红点纵坐标超过阈值才进入路障，防止远处红色贴边过早触发
+    }
+
+    const int connected_width = get_track_width_at_y_from_raw_edges(max_connected_y);
+    return (connected_width >= 0 && connected_width <= 20) ? max_connected_side : 0; // 路障红点附近路宽必须压到 20 以内才允许触发
 }
 
 static void clear_red_roi_cache_and_preview()
 {
     g_red_infer_ready_cache = 0;          // 默认清空“本帧可推理”事件，防止旧 ROI 被重复消费
     g_red_roi_preview_active = 0;         // 默认关闭裁剪框显示，未达阈值时继续发整帧图像
-    g_red_roi64_cache.release();          // 清空 48x48 分类输入缓存，避免外层误用上一帧 ROI
+    g_red_roi64_cache.release();          // 清空 64x64 分类输入缓存，避免外层误用上一帧 ROI
     g_red_roi_box_x = 0;                  // 清空 ROI 框左上角 x：避免红块消失后还沿用上一帧方框
     g_red_roi_box_y = 0;                  // 清空 ROI 框左上角 y：避免红块消失后还沿用上一帧方框
     g_red_roi_box_w = 0;                  // 清空 ROI 框宽度：未触发时不画框
     g_red_roi_box_h = 0;                  // 清空 ROI 框高度：未触发时不画框
-    g_red_body_guard_active = 0;          // 清空红块本体禁区：避免红块消失后搜线仍被旧区域影响
-    g_red_body_guard_x0 = 0;
-    g_red_body_guard_x1 = 0;
-    g_red_body_guard_y_top = 0;
 }
 
 static void clear_red_infer_event_only()
@@ -5418,29 +5439,9 @@ static void clear_red_infer_event_only()
     g_red_infer_ready_cache = 0;          // 每次检测开始先清空“本次是否触发推理”的事件位，但不立刻清掉上一次的 ROI 框显示
 }
 
-static void update_red_body_guard(const RedTriggerComponent& comp)
-{
-    if(!comp.valid)
-    {
-        g_red_body_guard_active = 0;
-        g_red_body_guard_x0 = 0;
-        g_red_body_guard_x1 = 0;
-        g_red_body_guard_y_top = 0;
-        return;
-    }
-
-    const int x0 = clip(comp.minx - RED_BODY_GUARD_X_MARGIN, 0, LCDW - 1);
-    const int x1 = clip(comp.maxx + RED_BODY_GUARD_X_MARGIN, 0, LCDW - 1);
-    const int edge_top_y = comp.miny < comp.maxy ? comp.miny : comp.maxy;
-    g_red_body_guard_active = 1;
-    g_red_body_guard_x0 = x0;
-    g_red_body_guard_x1 = x1;
-    g_red_body_guard_y_top = clip(edge_top_y - RED_ROI_BOX_H, 0, LCDH - 1);
-}
-
 static void cache_red_roi_buffers(const cv::Mat& roi_src, int box_x, int box_y, int box_w, int box_h)
 {
-    cv::resize(roi_src, g_red_roi64_cache, cv::Size(48, 48), 0, 0, cv::INTER_LINEAR); // 分类输入固定为 48x48，和现有 NCNN 入口保持一致
+    cv::resize(roi_src, g_red_roi64_cache, cv::Size(64, 64), 0, 0, cv::INTER_LINEAR); // 分类输入固定为 64x64，和现有 NCNN 入口保持一致
 #if SAVE_RED_TRIGGER_FULL_FRAME_ONCE
     static uint8_t full_frame_saved_once = 0; // 整帧备份状态：只保存首次红块 ROI 生成同帧原图，避免每帧写文件拖慢整车主流程
     const cv::Mat* full_frame_src = !frame.empty() ? &frame : (!frame2.empty() ? &frame2 : nullptr); // 备份优先使用摄像头原图，原图为空时退回当前工作帧
@@ -5455,10 +5456,122 @@ static void cache_red_roi_buffers(const cv::Mat& roi_src, int box_x, int box_y, 
                save_ok ? "成功" : "失败");
     }
 #endif
-    g_red_roi_box_x = clip(box_x, 0, LCDW - 1);                             // 记录 ROI 框左上角 x：以 frame2/160x120 坐标系为准，供整帧图传画框
-    g_red_roi_box_y = clip(box_y, 0, LCDH - 1);                             // 记录 ROI 框左上角 y：以 frame2/160x120 坐标系为准，供整帧图传画框
-    g_red_roi_box_w = clip(box_w, 1, LCDW - g_red_roi_box_x);               // 记录 ROI 框宽度：限制在 160x120 图像内部
-    g_red_roi_box_h = clip(box_h, 1, LCDH - g_red_roi_box_y);               // 记录 ROI 框高度：限制在 160x120 图像内部
+    g_red_roi_box_x = clip(box_x, 0, CAMERA_FRAME_W - 1);                   // 记录 ROI 框左上角 x：以 320x240 原图坐标系为准，供彩图传画框
+    g_red_roi_box_y = clip(box_y, 0, CAMERA_FRAME_H - 1);                   // 记录 ROI 框左上角 y：以 320x240 原图坐标系为准，供彩图传画框
+    g_red_roi_box_w = clip(box_w, 1, CAMERA_FRAME_W - g_red_roi_box_x);     // 记录 ROI 框宽度：限制在 320x240 图像内部
+    g_red_roi_box_h = clip(box_h, 1, CAMERA_FRAME_H - g_red_roi_box_y);     // 记录 ROI 框高度：限制在 320x240 图像内部
+}
+
+static bool build_red_roi_from_component(const cv::Mat& src_bgr,
+                                         const RedTriggerComponent& trigger_comp,
+                                         int roi_w,
+                                         int roi_h,
+                                         int roi_bottom_margin)
+{
+    if(src_bgr.empty() || !trigger_comp.valid)
+    {
+        return false;
+    }
+
+    const int rows = src_bgr.rows;
+    const int cols = src_bgr.cols;
+    const float edge_left_x = (float)trigger_comp.minx;
+    const float edge_left_y = (float)trigger_comp.first_y;
+    const float edge_right_x = (float)trigger_comp.maxx;
+    const float edge_right_y = (float)trigger_comp.last_y;
+    const float edge_dx = edge_right_x - edge_left_x;
+    const float edge_dy = edge_right_y - edge_left_y;
+    const float edge_len = std::sqrt(edge_dx * edge_dx + edge_dy * edge_dy);
+    if(edge_len < 1.0f || roi_w <= 1 || roi_h <= 1)
+    {
+        return false;
+    }
+
+    const float ux = edge_dx / edge_len; // 红块上沿方向单位向量 x：左端点指向右端点
+    const float uy = edge_dy / edge_len; // 红块上沿方向单位向量 y：左端点指向右端点
+    float nx = -uy;                      // 上沿法线 x：后面会强制选择 y 分量向上的那个方向
+    float ny = ux;                       // 上沿法线 y：图像坐标 y 越小越靠上
+    if(ny > 0.0f)
+    {
+        nx = -nx;
+        ny = -ny;
+    }
+
+    const float edge_mid_x = (edge_left_x + edge_right_x) * 0.5f;
+    const float edge_mid_y = (edge_left_y + edge_right_y) * 0.5f;
+    const float bottom_mid_x = edge_mid_x + nx * (float)roi_bottom_margin;
+    const float bottom_mid_y = edge_mid_y + ny * (float)roi_bottom_margin;
+    const float half_w = ((float)roi_w - 1.0f) * 0.5f;
+    const float roi_span_h = (float)roi_h - 1.0f;
+
+    cv::Point2f top_left(
+        bottom_mid_x - ux * half_w + nx * roi_span_h,
+        bottom_mid_y - uy * half_w + ny * roi_span_h);
+    cv::Point2f top_right(
+        bottom_mid_x + ux * half_w + nx * roi_span_h,
+        bottom_mid_y + uy * half_w + ny * roi_span_h);
+    cv::Point2f bottom_right(
+        bottom_mid_x + ux * half_w,
+        bottom_mid_y + uy * half_w);
+    cv::Point2f bottom_left(
+        bottom_mid_x - ux * half_w,
+        bottom_mid_y - uy * half_w);
+
+    const bool corners_inside =
+        top_left.x >= 0.0f && top_left.x <= (float)(cols - 1) &&
+        top_left.y >= 0.0f && top_left.y <= (float)(rows - 1) &&
+        top_right.x >= 0.0f && top_right.x <= (float)(cols - 1) &&
+        top_right.y >= 0.0f && top_right.y <= (float)(rows - 1) &&
+        bottom_right.x >= 0.0f && bottom_right.x <= (float)(cols - 1) &&
+        bottom_right.y >= 0.0f && bottom_right.y <= (float)(rows - 1) &&
+        bottom_left.x >= 0.0f && bottom_left.x <= (float)(cols - 1) &&
+        bottom_left.y >= 0.0f && bottom_left.y <= (float)(rows - 1);
+    if(!corners_inside)
+    {
+        return false;
+    }
+
+    cv::Point2f src_pts[3] = {
+        top_left,
+        top_right,
+        bottom_left
+    };
+    cv::Point2f dst_pts[3] = {
+        cv::Point2f(0.0f, 0.0f),
+        cv::Point2f((float)roi_w - 1.0f, 0.0f),
+        cv::Point2f(0.0f, (float)roi_h - 1.0f)
+    };
+
+    cv::Mat roi;
+    const cv::Mat transform = cv::getAffineTransform(src_pts, dst_pts);
+    cv::warpAffine(src_bgr, roi, transform, cv::Size(roi_w, roi_h), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+
+    float min_box_x = top_left.x;
+    float max_box_x = top_left.x;
+    float min_box_y = top_left.y;
+    float max_box_y = top_left.y;
+    const cv::Point2f roi_corners[3] = {top_right, bottom_right, bottom_left};
+    for(int i = 0; i < 3; i++)
+    {
+        if(roi_corners[i].x < min_box_x) min_box_x = roi_corners[i].x;
+        if(roi_corners[i].x > max_box_x) max_box_x = roi_corners[i].x;
+        if(roi_corners[i].y < min_box_y) min_box_y = roi_corners[i].y;
+        if(roi_corners[i].y > max_box_y) max_box_y = roi_corners[i].y;
+    }
+
+    const int box_x0 = clip((int)std::floor(min_box_x), 0, cols - 1);
+    const int box_y0 = clip((int)std::floor(min_box_y), 0, rows - 1);
+    const int box_x1 = clip((int)std::ceil(max_box_x), 0, cols - 1);
+    const int box_y1 = clip((int)std::ceil(max_box_y), 0, rows - 1);
+    const int box_w = box_x1 - box_x0 + 1;
+    const int box_h = box_y1 - box_y0 + 1;
+    if(roi.empty() || box_w <= 0 || box_h <= 0)
+    {
+        return false;
+    }
+
+    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h);
+    return !g_red_roi64_cache.empty();
 }
 
 static void trigger_red_pid_brake_debug()
@@ -5505,13 +5618,10 @@ static void update_red_roi_cache_and_preview()
         return;
     }
 
-    const int rows = frame2.rows;
-    const int cols = frame2.cols;
-
     RedTriggerComponent slowdown_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // 红块提前减速候选：有效黑白跳变列数阈值低于分类触发，只负责降速
-    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：由二值黑白跳变+原图纯红共同确认，避免再跑连通域
-    find_red_binary_edge_trigger_components(frame2, RED_EDGE_SLOWDOWN_MIN_POINTS, RED_EDGE_TRIGGER_MIN_POINTS, &slowdown_comp, &trigger_comp);
-    update_red_body_guard(trigger_comp); // 只在正式红块触发达标后开启红块本体爬线禁区，避免很远红点影响普通搜线
+    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：由 160x120 二值黑白跳变+原图纯红共同确认
+    const RedEdgeScanConfig scan_160 = make_red_edge_scan_config_160();
+    find_red_binary_edge_trigger_components(frame2, nullptr, scan_160, RED_EDGE_SLOWDOWN_MIN_POINTS, RED_EDGE_TRIGGER_MIN_POINTS, &slowdown_comp, &trigger_comp);
     if(!g_red_slowdown_enable)
     {
         slowdown_comp.valid = false;     // 关闭红块提前减速时只屏蔽减速候选，不影响 trigger_comp 后续触发 ROI、推理和分类绕行
@@ -5565,125 +5675,22 @@ static void update_red_roi_cache_and_preview()
         }
 #endif
     }
-    bool red_ok = trigger_comp.valid; // 当前帧是否找到合法触发红块：必须连续、面积足够、而且落在画面底部带宽内
+    bool red_ok = trigger_comp.valid && !frame.empty(); // 正式识别触发直接来自 160x120 检测结果，不再额外跑 320x240 原图复核
 
     bool roi_cached = false; // 当前帧是否成功生成了 ROI 缓存：同时决定能否图传 ROI 和能否触发本帧推理
     if(red_ok)
     {
-        const int roi_w = RED_ROI_BOX_W;                     // ROI 宽度：按红块上沿方向取固定宽度，适配识别板斜放
-        const int roi_h = RED_ROI_BOX_H;                     // ROI 高度：从红块上沿向识别板方向取固定高度
-        const int roi_bottom_margin = RED_ROI_BOTTOM_MARGIN; // ROI 底边到红块上沿的白色间隔，避免把红块裁进分类图
-        const float edge_left_x = (float)trigger_comp.minx;
-        const float edge_left_y = (float)trigger_comp.first_y;
-        const float edge_right_x = (float)trigger_comp.maxx;
-        const float edge_right_y = (float)trigger_comp.last_y;
-        const float edge_dx = edge_right_x - edge_left_x;
-        const float edge_dy = edge_right_y - edge_left_y;
-        const float edge_len = std::sqrt(edge_dx * edge_dx + edge_dy * edge_dy);
-        if(edge_len < 1.0f || roi_w <= 1 || roi_h <= 1)
+        const int roi_w = RED_ROI_BOX_W * CAMERA_TO_TRACK_SCALE;                     // ROI 宽度：宏按 160 口径调参，320 原图裁剪时乘 2 保持物理范围
+        const int roi_h = RED_ROI_BOX_H * CAMERA_TO_TRACK_SCALE;                     // ROI 高度：宏按 160 口径调参，320 原图裁剪时乘 2 保持物理范围
+        const int roi_bottom_margin = RED_ROI_BOTTOM_MARGIN * CAMERA_TO_TRACK_SCALE; // ROI 底边到红块上沿的白色间隔：同步换算到 320 原图坐标
+        const RedTriggerComponent trigger_comp_320 = scale_red_trigger_component_2x(trigger_comp); // 160x120 定位结果映射到 320x240，用于原图裁剪和彩图传框选
+        if(!build_red_roi_from_component(frame, trigger_comp_320, roi_w, roi_h, roi_bottom_margin))
         {
             red_ok = false; // 上沿宽度不足时斜率不可靠，本帧不生成 ROI
         }
         else
         {
-            const float ux = edge_dx / edge_len; // 红块上沿方向单位向量 x：左端点指向右端点
-            const float uy = edge_dy / edge_len; // 红块上沿方向单位向量 y：左端点指向右端点
-            float nx = -uy;                      // 上沿法线 x：后面会强制选择 y 分量向上的那个方向
-            float ny = ux;                       // 上沿法线 y：图像坐标 y 越小越靠上
-            if(ny > 0.0f)
-            {
-                nx = -nx;
-                ny = -ny;
-            }
-
-            const float edge_mid_x = (edge_left_x + edge_right_x) * 0.5f;
-            const float edge_mid_y = (edge_left_y + edge_right_y) * 0.5f;
-            const float bottom_mid_x = edge_mid_x + nx * (float)roi_bottom_margin;
-            const float bottom_mid_y = edge_mid_y + ny * (float)roi_bottom_margin;
-            const float half_w = ((float)roi_w - 1.0f) * 0.5f;
-            const float roi_span_h = (float)roi_h - 1.0f;
-
-            cv::Point2f frame2_top_left(
-                bottom_mid_x - ux * half_w + nx * roi_span_h,
-                bottom_mid_y - uy * half_w + ny * roi_span_h);
-            cv::Point2f frame2_top_right(
-                bottom_mid_x + ux * half_w + nx * roi_span_h,
-                bottom_mid_y + uy * half_w + ny * roi_span_h);
-            cv::Point2f frame2_bottom_right(
-                bottom_mid_x + ux * half_w,
-                bottom_mid_y + uy * half_w);
-            cv::Point2f frame2_bottom_left(
-                bottom_mid_x - ux * half_w,
-                bottom_mid_y - uy * half_w);
-
-            const bool corners_inside =
-                frame2_top_left.x >= 0.0f && frame2_top_left.x <= (float)(cols - 1) &&
-                frame2_top_left.y >= 0.0f && frame2_top_left.y <= (float)(rows - 1) &&
-                frame2_top_right.x >= 0.0f && frame2_top_right.x <= (float)(cols - 1) &&
-                frame2_top_right.y >= 0.0f && frame2_top_right.y <= (float)(rows - 1) &&
-                frame2_bottom_right.x >= 0.0f && frame2_bottom_right.x <= (float)(cols - 1) &&
-                frame2_bottom_right.y >= 0.0f && frame2_bottom_right.y <= (float)(rows - 1) &&
-                frame2_bottom_left.x >= 0.0f && frame2_bottom_left.x <= (float)(cols - 1) &&
-                frame2_bottom_left.y >= 0.0f && frame2_bottom_left.y <= (float)(rows - 1);
-            if(!corners_inside)
-            {
-                red_ok = false; // 固定倾斜 ROI 若靠边越界，本帧直接放弃，避免拉伸出边界外无效内容
-            }
-            else
-            {
-                // 用于分类的 ROI：检测在 160x120 坐标系完成，裁剪按同一四点映射到原图或 frame2。
-                const cv::Mat* src = &frame2;
-                if(!frame.empty())
-                {
-                    src = &frame;
-                }
-
-                const float src_scale_x = (frame2.cols > 0) ? ((float)src->cols / (float)frame2.cols) : 1.0f;
-                const float src_scale_y = (frame2.rows > 0) ? ((float)src->rows / (float)frame2.rows) : 1.0f;
-                cv::Point2f src_pts[3] = {
-                    cv::Point2f(frame2_top_left.x * src_scale_x, frame2_top_left.y * src_scale_y),
-                    cv::Point2f(frame2_top_right.x * src_scale_x, frame2_top_right.y * src_scale_y),
-                    cv::Point2f(frame2_bottom_left.x * src_scale_x, frame2_bottom_left.y * src_scale_y)
-                };
-                cv::Point2f dst_pts[3] = {
-                    cv::Point2f(0.0f, 0.0f),
-                    cv::Point2f((float)roi_w - 1.0f, 0.0f),
-                    cv::Point2f(0.0f, (float)roi_h - 1.0f)
-                };
-
-                cv::Mat roi;
-                const cv::Mat transform = cv::getAffineTransform(src_pts, dst_pts);
-                cv::warpAffine(*src, roi, transform, cv::Size(roi_w, roi_h), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
-
-                float min_box_x = frame2_top_left.x;
-                float max_box_x = frame2_top_left.x;
-                float min_box_y = frame2_top_left.y;
-                float max_box_y = frame2_top_left.y;
-                const cv::Point2f roi_corners[3] = {frame2_top_right, frame2_bottom_right, frame2_bottom_left};
-                for(int i = 0; i < 3; i++)
-                {
-                    if(roi_corners[i].x < min_box_x) min_box_x = roi_corners[i].x;
-                    if(roi_corners[i].x > max_box_x) max_box_x = roi_corners[i].x;
-                    if(roi_corners[i].y < min_box_y) min_box_y = roi_corners[i].y;
-                    if(roi_corners[i].y > max_box_y) max_box_y = roi_corners[i].y;
-                }
-
-                const int box_x0 = clip((int)std::floor(min_box_x), 0, cols - 1);
-                const int box_y0 = clip((int)std::floor(min_box_y), 0, rows - 1);
-                const int box_x1 = clip((int)std::ceil(max_box_x), 0, cols - 1);
-                const int box_y1 = clip((int)std::ceil(max_box_y), 0, rows - 1);
-                const int box_w = box_x1 - box_x0 + 1;
-                const int box_h = box_y1 - box_y0 + 1;
-                if(roi.empty() || box_w <= 0 || box_h <= 0)
-                {
-                    red_ok = false;
-                }
-                else
-                {
-                    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h); // 分类输入用拉正 ROI，图传框选保留其 frame2 外接矩形
-                    roi_cached = !g_red_roi64_cache.empty();
-                }
-            }
+            roi_cached = !g_red_roi64_cache.empty();
         }
     }
 
@@ -5832,7 +5839,7 @@ bool get_red_roi_for_cls(cv::Mat &roi64)
         return false;
     }
 
-    g_red_roi64_cache.copyTo(roi64); // 输出当前帧已经缓存好的 48x48 ROI，避免 main.cpp 再重复跑一遍红块检测
+    g_red_roi64_cache.copyTo(roi64); // 输出当前帧已经缓存好的 64x64 ROI，避免 main.cpp 再重复跑一遍红块检测
     g_red_infer_ready_cache = 0;     // 读走一次后立即清零，保证同一帧不会被重复推理
     return !roi64.empty();
 }
@@ -5888,6 +5895,6 @@ void threads_init()
 {
     system_init();
     pit_timer_direction.init_ms(8, direction_control_callback);
-    pit_timer_inner.init_ms(2, motor_control_callback); // 2ms 电机内环挂正式控制回调：动态速度、缓启动和速度环都从这里进入 PWM 主链
+    pit_timer_inner.init_ms(2, motor_control_callback1); // 2ms 电机内环挂正式控制回调：动态速度、缓启动和速度环都从这里进入 PWM 主链
     //pit_timer.init_ms(1,esc_control_callback);
 }

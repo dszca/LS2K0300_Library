@@ -127,7 +127,7 @@ def build_train_transform(img_size: int, random_erasing_p: float):
         transform_ops.append(
             transforms.RandomErasing(
                 p=random_erasing_p,       # 在线擦除增强概率：默认 0，与资料包基线训练保持一致；需要更强鲁棒性时再手动开启
-                scale=(0.02, 0.10),       # 擦除面积范围：最多遮掉 10% 图像，避免 48x48 小图被过度破坏
+                scale=(0.02, 0.10),       # 擦除面积范围：最多遮掉 10% 图像，避免小图被过度破坏
                 ratio=(0.6, 1.8),         # 擦除块宽高比范围：限制遮挡形状，减少异常极端样本
                 value="random",           # 擦除区域像素随机：避免模型反而学到固定黑块特征
             )
@@ -392,7 +392,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--data-root", type=str, default="dataset_roi_ncnn", help="ImageFolder 数据集根目录")
     p.add_argument("--out-dir", type=str, default="artifacts_ncnn", help="训练产物输出目录")
-    p.add_argument("--img-size", type=int, default=48, help="输入分辨率（当前工程默认 48，与板端 ROI 主链一致）")
+    p.add_argument("--img-size", type=int, default=64, help="输入分辨率（当前工程默认 64，与板端 ROI 主链一致）")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--epochs", type=int, default=120)
     p.add_argument("--lr", type=float, default=1e-3)

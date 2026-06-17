@@ -13,9 +13,9 @@ ROI 批处理脚本（与整车 image.cpp 当前红块裁剪逻辑对齐）
 
 当前脚本尽量对齐板端 image.cpp 的关键逻辑：
 1. 原图先缩放到 160x120 做红块检测
-2. 对 160x120 图做 OTSU 二值化，按板端 Pixle 语义找红块上沿黑白跳变
-3. 黑点侧用 BGR 纯红阈值确认红块，记录第一个/最后一个上沿点
-4. 用红块上沿斜率生成倾斜 ROI，透视拉正后缩放到 48x48
+2. 对 160x120 图做 OTSU 二值化，按板端 Pixle 语义找红块下沿白黑跳变
+3. 黑点侧用 BGR 纯红阈值确认红块，只对 first/middle/last 三列继续向上找红块上沿
+4. 用红块上沿斜率生成倾斜 ROI，仿射拉正后缩放到 64x64
 """
 
 from __future__ import annotations
@@ -111,12 +111,12 @@ DEFAULT_RED_EDGE_TRIGGER_MIN_POINTS = 10
 DEFAULT_RED_EDGE_SLOWDOWN_Y_MIN = 5
 DEFAULT_RED_EDGE_TRIGGER_Y_MIN = 30
 DEFAULT_RED_ROI_BOX_W = 35
-DEFAULT_RED_ROI_BOX_H = 30
+DEFAULT_RED_ROI_BOX_H = 25
 DEFAULT_RED_ROI_BOTTOM_MARGIN = 2
-DEFAULT_RED_PURE_R_MIN = 110
-DEFAULT_RED_PURE_G_MAX = 70
-DEFAULT_RED_PURE_B_MAX = 70
-DEFAULT_RED_BODY_GUARD_X_MARGIN = 3
+DEFAULT_RED_PURE_R_MIN = 170
+DEFAULT_RED_PURE_G_MAX = 50
+DEFAULT_RED_PURE_B_MAX = 50
+DEFAULT_RED_BODY_GUARD_X_MARGIN = 20
 DEFAULT_RED_BODY_GUARD_TOP_MARGIN = 2
 
 
@@ -139,13 +139,37 @@ def is_pure_red_pixel_bgr(pixel: np.ndarray, red_r_min: int, red_g_max: int, red
     return r >= red_r_min and g <= red_g_max and b <= red_b_max
 
 
-def is_red_near_binary_upper_edge(src_bgr: np.ndarray, edge_x: int, edge_y: int, red_r_min: int, red_g_max: int, red_b_max: int) -> bool:
-    if edge_x < 0 or edge_x >= src_bgr.shape[1] or edge_y < 0 or edge_y + 1 >= src_bgr.shape[0]:
+def is_red_near_binary_edge(src_bgr: np.ndarray, edge_x: int, edge_y: int, red_r_min: int, red_g_max: int, red_b_max: int) -> bool:
+    if edge_x < 0 or edge_x >= src_bgr.shape[1] or edge_y < 2 or edge_y >= src_bgr.shape[0]:
         return False
     return (
-        is_pure_red_pixel_bgr(src_bgr[edge_y, edge_x], red_r_min, red_g_max, red_b_max)
-        or is_pure_red_pixel_bgr(src_bgr[edge_y + 1, edge_x], red_r_min, red_g_max, red_b_max)
+        is_pure_red_pixel_bgr(src_bgr[edge_y - 1, edge_x], red_r_min, red_g_max, red_b_max)
+        or is_pure_red_pixel_bgr(src_bgr[edge_y - 2, edge_x], red_r_min, red_g_max, red_b_max)
     )
+
+
+def find_red_upper_edge_y_in_column(
+    src_bgr: np.ndarray,
+    edge_x: int,
+    red_start_y: int,
+    red_r_min: int,
+    red_g_max: int,
+    red_b_max: int,
+) -> int:
+    if src_bgr.size == 0 or edge_x < 0 or edge_x >= src_bgr.shape[1]:
+        return -1
+
+    start_y = clip(red_start_y, 0, src_bgr.shape[0] - 1)
+    seen_red = False
+    top_red_y = -1
+    for y in range(start_y, -1, -1):
+        if is_pure_red_pixel_bgr(src_bgr[y, edge_x], red_r_min, red_g_max, red_b_max):
+            seen_red = True
+            top_red_y = y
+            continue
+        if seen_red:
+            return top_red_y
+    return top_red_y if seen_red else -1
 
 
 def find_red_upper_edge_component(
@@ -170,12 +194,12 @@ def find_red_upper_edge_component(
         return empty, empty
 
     pixle = build_binary_image(cv2.cvtColor(detect_img, cv2.COLOR_BGR2GRAY))
-    scan_start_y = clip(scan_top_cutoff, max(black_run_min, 1), rows - 2)
-    scan_top_y = max(black_run_min, 1)
+    black_run_min = max(black_run_min, 1)
+    scan_start_y = clip(scan_top_cutoff, black_run_min + 1, rows - 1)
+    scan_top_y = black_run_min
     x0 = clip(scan_x_min, 1, cols - 2)
     x1 = clip(scan_x_max, x0, cols - 2)
     y_step = max(scan_y_step, 1)
-    white_run_min = max(black_run_min, 1)
     first_point_scan_down = max(first_point_scan_down, 0)
 
     valid_count = 0
@@ -187,29 +211,33 @@ def find_red_upper_edge_component(
     max_y = 0
     sum_x = 0
     sum_y = 0
+    hit_x: list[int] = []
+    hit_y: list[int] = []
     dynamic_scan_start_y = scan_start_y
 
     for x in range(x0, x1 + 1):
         column_scan_start_y = dynamic_scan_start_y
-        if pixle[column_scan_start_y, x] == 0 and (column_scan_start_y <= scan_top_y or pixle[column_scan_start_y - 1, x] == 0):
-            continue
+        if pixle[column_scan_start_y, x] == 0:
+            if column_scan_start_y <= scan_top_y or pixle[column_scan_start_y - 1, x] == 0:
+                continue
+            column_scan_start_y -= 1
 
         y = column_scan_start_y
         while y >= scan_top_y:
-            if pixle[y, x] != 0:
+            if pixle[y, x] != 1:
                 y -= y_step
                 continue
 
-            white_run_ok = True
-            for k in range(1, white_run_min + 1):
-                if y - k < 0 or pixle[y - k, x] != 1:
-                    white_run_ok = False
+            black_run_ok = True
+            for k in range(1, black_run_min + 1):
+                if y - k < 0 or pixle[y - k, x] != 0:
+                    black_run_ok = False
                     break
-            if not white_run_ok:
+            if not black_run_ok:
                 y -= y_step
                 continue
 
-            if is_red_near_binary_upper_edge(detect_img, x, y, red_r_min, red_g_max, red_b_max):
+            if is_red_near_binary_edge(detect_img, x, y, red_r_min, red_g_max, red_b_max):
                 if first_x < 0:
                     first_x = x
                     first_y = y
@@ -220,11 +248,30 @@ def find_red_upper_edge_component(
                 max_y = max(max_y, y)
                 sum_x += x
                 sum_y += y
+                hit_x.append(x)
+                hit_y.append(y)
                 valid_count += 1
             break
 
     if valid_count <= 0:
         return empty, empty
+
+    middle_idx = clip(valid_count // 2, 0, valid_count - 1)
+    middle_x = hit_x[middle_idx]
+    middle_y = hit_y[middle_idx]
+    upper_first_y = find_red_upper_edge_y_in_column(detect_img, first_x, first_y - 1, red_r_min, red_g_max, red_b_max)
+    upper_middle_y = find_red_upper_edge_y_in_column(detect_img, middle_x, middle_y - 1, red_r_min, red_g_max, red_b_max)
+    upper_last_y = find_red_upper_edge_y_in_column(detect_img, last_x, last_y - 1, red_r_min, red_g_max, red_b_max)
+    if upper_first_y < 0 or upper_last_y < 0:
+        return empty, empty
+
+    first_y = upper_first_y
+    last_y = upper_last_y
+    min_y = min(first_y, last_y)
+    max_y = max(first_y, last_y)
+    if upper_middle_y >= 0:
+        min_y = min(min_y, upper_middle_y)
+        max_y = max(max_y, upper_middle_y)
 
     center_x = (first_x + last_x) // 2 if first_x >= 0 and last_x >= first_x else sum_x // valid_count
     center_y = sum_y // valid_count if valid_count > 0 else (min_y + max_y) // 2
@@ -433,23 +480,22 @@ def extract_roi(
         return None
 
     src_rows, src_cols = img.shape[:2]
-    src_pts = frame2_pts.copy()
+    src_pts = frame2_pts[[0, 1, 3]].copy()
     src_pts[:, 0] *= float(src_cols) / float(cols)
     src_pts[:, 1] *= float(src_rows) / float(rows)
     dst_pts = np.array(
         [
             [0.0, 0.0],
             [float(roi_width) - 1.0, 0.0],
-            [float(roi_width) - 1.0, float(roi_height) - 1.0],
             [0.0, float(roi_height) - 1.0],
         ],
         dtype=np.float32,
     )
-    transform = cv2.getPerspectiveTransform(src_pts, dst_pts)
-    roi = cv2.warpPerspective(img, transform, (roi_width, roi_height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    transform = cv2.getAffineTransform(src_pts, dst_pts)
+    roi = cv2.warpAffine(img, transform, (roi_width, roi_height), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     if roi.size == 0:
         return None
-    roi = cv2.resize(roi, (output_size, output_size), interpolation=cv2.INTER_LINEAR)  # 分类输入固定为 48x48
+    roi = cv2.resize(roi, (output_size, output_size), interpolation=cv2.INTER_LINEAR)  # 分类输入默认固定为 64x64
     return roi
 
 
@@ -545,7 +591,7 @@ def parse_args():
     parser.add_argument("--roi-width", type=int, default=DEFAULT_RED_ROI_BOX_W)
     parser.add_argument("--roi-height", type=int, default=DEFAULT_RED_ROI_BOX_H)
     parser.add_argument("--roi-bottom-margin", type=int, default=DEFAULT_RED_ROI_BOTTOM_MARGIN)
-    parser.add_argument("--output-size", type=int, default=48)
+    parser.add_argument("--output-size", type=int, default=64)
     parser.add_argument("--detect-width", type=int, default=160)
     parser.add_argument("--detect-height", type=int, default=120)
     parser.add_argument("--red-r-min", type=int, default=DEFAULT_RED_PURE_R_MIN)

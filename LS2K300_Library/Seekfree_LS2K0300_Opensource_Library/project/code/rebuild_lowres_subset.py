@@ -90,7 +90,7 @@ def parse_args():
     parser.add_argument("--src-root", type=str, required=True, help="输入小类数据集根目录，例如 txj")
     parser.add_argument("--dst-root", type=str, required=True, help="输出重建后的小类数据集根目录，例如 dataset_roi")
     parser.add_argument("--seed", type=int, default=20260406, help="随机种子，保证抽样和降质可复现")
-    parser.add_argument("--img-size", type=int, default=48, help="输出图片尺寸，默认 48")
+    parser.add_argument("--img-size", type=int, default=64, help="输出图片尺寸，默认 64")
     parser.add_argument("--train-count", type=int, default=14, help="每个小类保留多少张训练图")
     parser.add_argument("--val-count", type=int, default=3, help="每个小类保留多少张验证图")
     parser.add_argument("--test-count", type=int, default=3, help="每个小类保留多少张测试图")

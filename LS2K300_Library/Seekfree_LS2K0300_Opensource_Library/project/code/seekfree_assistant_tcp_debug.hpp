@@ -34,14 +34,17 @@ namespace seekfree_assistant_tcp_debug
 #define ASSISTANT_RGB565_SWAP_BYTES 1      // 彩色图传 RGB565 字节序开关：逐飞库对凌瞳类 RGB565 说明是“高位在前”，TCP 发 raw uint16 时需先交换字节
 #endif
 
-static constexpr int kGrayImgW = 160;    // 灰度图传宽度：当前逐飞助手灰度/边线调试主链仍按 160x120 工作
-static constexpr int kGrayImgH = 120;    // 灰度图传高度：与当前循迹二值图、边线坐标系保持一致
+static constexpr int kGrayImgW = 160;    // 灰度/二值图传宽度：与当前循迹二值图、边线坐标系保持一致
+static constexpr int kGrayImgH = 120;    // 灰度/二值图传高度：与当前循迹二值图、边线坐标系保持一致
+static constexpr int kColorImgW = 320;   // 彩色图传宽度：直接发送灵眼 Pro 原始彩图
+static constexpr int kColorImgH = 240;   // 彩色图传高度：直接发送灵眼 Pro 原始彩图
 
 // 你的工程使用 C++17，这里用 inline 变量避免多 TU 重定义。
 inline zf_driver_tcp_client g_tcp;
 inline bool g_ready = false;
 inline uint8 g_gray_copy[kGrayImgH][kGrayImgW];
-inline uint16 g_rgb565_copy[kGrayImgH][kGrayImgW];   // 彩色发送缓冲区按 160x120 预留：与当前摄像头采集和彩图传尺寸保持一致
+inline uint16 g_rgb565_copy[kGrayImgH][kGrayImgW];       // 160x120 彩色调试图紧凑缓冲：协议按 width*height 连续读取，不能复用 320 行步长
+inline uint16 g_rgb565_full_copy[kColorImgH][kColorImgW];// 320x240 原彩图发送缓冲：识别 ROI 调试直接使用原始尺寸
 
 enum send_fail_reason_enum
 {
@@ -220,7 +223,7 @@ inline bool send_gray_160x120(const cv::Mat& gray)
     return !g_send_session_failed; // 只有协议帧完整发完才算本次图传成功
 }
 
-inline bool copy_bgr_to_rgb565(const cv::Mat& bgr, int width, int height)
+inline bool copy_bgr_to_rgb565(const cv::Mat& bgr, int width, int height, uint16* dst_buffer)
 {
     if(!g_ready)
     {
@@ -232,11 +235,16 @@ inline bool copy_bgr_to_rgb565(const cv::Mat& bgr, int width, int height)
         set_last_send_fail(SEND_FAIL_RGB_MAT_INVALID, 0, 0, 0);
         return false;
     }
+    if(dst_buffer == nullptr)
+    {
+        set_last_send_fail(SEND_FAIL_RGB_MAT_INVALID, 0, 0, 0);
+        return false;
+    }
 
     for(int y = 0; y < height; y++)
     {
         const cv::Vec3b* row = bgr.ptr<cv::Vec3b>(y);
-        uint16* dst = g_rgb565_copy[y];
+        uint16* dst = dst_buffer + y * width;
         for(int x = 0; x < width; x++)
         {
             // OpenCV 默认 BGR 排列，转换为 RGB565
@@ -255,7 +263,12 @@ inline bool copy_bgr_to_rgb565(const cv::Mat& bgr, int width, int height)
 
 inline bool copy_bgr_to_rgb565_160x120(const cv::Mat& bgr)
 {
-    return copy_bgr_to_rgb565(bgr, kGrayImgW, kGrayImgH); // 兼容旧接口：彩色 160x120 调试路径继续可用
+    return copy_bgr_to_rgb565(bgr, kGrayImgW, kGrayImgH, g_rgb565_copy[0]); // 兼容旧接口：彩色 160x120 调试路径继续可用
+}
+
+inline bool copy_bgr_to_rgb565_320x240(const cv::Mat& bgr)
+{
+    return copy_bgr_to_rgb565(bgr, kColorImgW, kColorImgH, g_rgb565_full_copy[0]); // 彩色原图发送接口：识别框调试使用 320x240 坐标
 }
 
 inline bool send_rgb565_160x120(const cv::Mat& bgr)
@@ -271,6 +284,20 @@ inline bool send_rgb565_160x120(const cv::Mat& bgr)
     seekfree_assistant_camera_boundary_config(NO_BOUNDARY, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
     seekfree_assistant_camera_send();
     return !g_send_session_failed; // 只有协议帧完整发完才认为彩色图发送成功
+}
+
+inline bool send_rgb565_320x240(const cv::Mat& bgr)
+{
+    reset_send_session_state(); // 彩色原图发送前同样清空上一帧的发送状态
+    if(!copy_bgr_to_rgb565_320x240(bgr))
+    {
+        return false;
+    }
+
+    seekfree_assistant_camera_information_config(SEEKFREE_ASSISTANT_RGB565, g_rgb565_full_copy[0], kColorImgW, kColorImgH);
+    seekfree_assistant_camera_boundary_config(NO_BOUNDARY, 0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr);
+    seekfree_assistant_camera_send();
+    return !g_send_session_failed;
 }
 
 // 发送灰度图，并让逐飞助手按 X 边界数组叠加 3 条彩色线（左/中/右）。

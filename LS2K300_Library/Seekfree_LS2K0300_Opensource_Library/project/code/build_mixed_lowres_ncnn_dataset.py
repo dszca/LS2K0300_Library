@@ -127,7 +127,7 @@ def parse_args():
     parser.add_argument("--dst-root", type=str, required=True, help="输出混合数据集根目录，例如 dataset_roi_ncnn_mixed")
     parser.add_argument("--clean", action="store_true", help="若输出目录已存在，先删除再重建")
     parser.add_argument("--seed", type=int, default=20260407, help="随机种子，保证低清副本可复现")
-    parser.add_argument("--output-size", type=int, default=48, help="低清副本输出尺寸，默认 48")
+    parser.add_argument("--output-size", type=int, default=64, help="低清副本输出尺寸，默认 64")
     parser.add_argument("--train-lowres-copies", type=int, default=1, help="每张训练图额外生成多少张低清板端风格副本")
     return parser.parse_args()
 

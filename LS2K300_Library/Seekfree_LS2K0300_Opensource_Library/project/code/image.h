@@ -16,7 +16,7 @@ void process_track_and_control();
 extern volatile sig_atomic_t g_runtime_shutdown_requested;
 // 统一安全停机收尾：停止 PIT 回调、清零 PWM/速度目标、释放摄像头与图像缓存
 void perform_runtime_shutdown();
-// 检测红色块并裁剪 ROI（当前默认 48x48 彩色），用于分类模型
+// 检测红色块并裁剪 ROI（当前默认 64x64 彩色），用于分类模型
 // 需在 image.cpp 中配置 RED_* 宏参数
 bool get_red_roi_for_cls(cv::Mat &roi64);
 // 带触发/降频/冷却的 ROI 获取：do_infer 为 true 才执行推理
