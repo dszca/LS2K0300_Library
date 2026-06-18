@@ -218,7 +218,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 9000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 15000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -230,7 +230,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -243,7 +243,7 @@ int g_curve_pid_debug_print_interval = 60; // 分段 PID 判断打印间隔（�
 
 uint8_t g_assistant_disconnect_direction_outer = 0; // 角速度环单独联调开关：默认 0 走正常跑车主流程；置 1 时才断开 8ms 方向外环，改为上位机手动下发目标角速度
 float g_assistant_yaw_rate_target = 0.0f; // 上位机手动角速度目标：单独联调角速度环时直接替代方向外环输出，允许正负双向调节
-uint8_t g_assistant_speed_loop_tune_enable = 0; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
+uint8_t g_assistant_speed_loop_tune_enable = 1; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
 float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单位：编码器计数/2ms 控制周期口径；仅在速度环单独联调开关置 1 时生效
 
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
@@ -252,7 +252,7 @@ float g_error_sq_speed_gain = 0.04;//0.03f; // 误差平方兜底项增益（单
 float g_error_sq_speed_min_ratio = 0.76; // 动态速度统一最低速度比例（单位：无量纲，相对当前基础速度 aver_Speed）：曲率前馈与误差兜底叠加后也不会低于该比例
 int g_curve_ff_speed_far_offset = 8; // 曲率前馈远点偏移层数（单位：重采样后点索引，相对当前 yumao）：用于从当前控制线再向前取一个更远点观察前方弯曲趋势
 float g_curve_ff_speed_deadband_px = 0.0f; // 曲率前馈死区阈值（单位：像素，基于当前控制线近远两点横向差）：小于等于该值时不做前馈降速
-float g_curve_ff_speed_gain = 0.1f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
+float g_curve_ff_speed_gain = 0.06f; // 曲率前馈平方降速增益（单位：速度指令/像素^2）：只作用于超过死区后的近远点横向差平方项
 uint8_t g_dynamic_speed_smooth_enable =1; // 动态速度平滑开关：1=在动态控速开启后叠加曲率低通、速度斜坡和姿态不稳禁提速，0=回到逐帧直接速度
 float g_dynamic_speed_curve_filter_alpha = 0.20f; // 曲率低通新值权重（单位：无量纲，0~1）：越小越抗姿态抖动但响应更慢，越大越跟手但更容易速度抖
 float g_dynamic_speed_ramp_down_step = 3.5f; // 4动态速度下降斜坡步长（单位：速度指令/图像帧）：越大入弯压速越快，过大仍可能有下压突变
@@ -260,8 +260,6 @@ float g_dynamic_speed_ramp_up_step = 0.1f; // 动态速度上升斜坡步长（�
 float g_dynamic_speed_unstable_gyro_abs = 2000.0f; // 姿态不稳角速度阈值（单位：IMU Z 原始计数绝对值）：超过后短时间只允许降速不允许提速，过低会长期压速
 float g_dynamic_speed_unstable_error_delta_px = 6.0f; // 姿态不稳误差跳变阈值（单位：像素/图像帧）：误差单帧变化过大时禁止提速，抑制画面晃动导致的速度抽动
 int g_dynamic_speed_unstable_hold_frames = 5; // 姿态不稳禁提速保持帧数（单位：图像帧）：越大越稳但出弯提速越慢，连续急弯建议从 5 帧起步
-uint8_t g_lateral_acc_speed_limit_enable = 0; // 无量纲横向加速度限速开关：1=按曲率限制弯中最高速度，0=完全旁路保持原动态速度
-float g_lateral_acc_curve_ref_px = 18.0f; // 曲率限速参考值（单位：像素）：近远预瞄横向差大于该值时按 sqrt(ref/curve) 压低最高速度，值越小越保守
 uint8_t g_short_preview_speed_slowdown_enable = 1; // 短线预瞄降速开关：1=当前控制线不够 yumao 预瞄层时在动态控速结果上乘降速系数，0=不额外压速
 float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数（单位：无量纲，0~1）：越小短线弯越保守，过小会明显拖慢出弯和短直道恢复
 
@@ -292,11 +290,11 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float P_fx1 = 5.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
 float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 4.5;//右电机12
+float P_fx3 = 5.5;//右电机12
 float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
@@ -349,11 +347,11 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    31.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    21.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
     0.1f,   // P_fx2
-    165.5f,   // D_fx//14    //38.5,45.5，160
-    0.2f,   // GKD_legacy
-    0.1f,   // P_gyro，//0.2
+    105.5f,   // D_fx//14    //38.5,45.5，160
+    0.3f,   // GKD_legacy
+    0.15f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
     3.3f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
@@ -366,14 +364,14 @@ static TrackPidProfile g_track_pid_profile_normal =
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    35.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
-    185.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
-    0.11f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
+    25.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    105.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
+    0.3f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
     0.05f,  // I_gyro_curve：弯道角速度环 I，默认先等于普通巡线，避免满弯切换时积分手感突变
     3.5f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
     14.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
-    0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    0.15f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
+    0.9f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
     1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
@@ -383,7 +381,7 @@ static TrackPidProfile g_track_pid_profile_roundabout =
     0.1f,  // P_fx2，0.1
     80.5f,  // D_fx,
     0.1f,  // GKD_legacy
-    0.13f,  // P_gyro
+    0.33f,  // P_gyro
     0.01f,  // I_gyro
     3.5f,  // D_gyro
     13.0f, // gyro_target_scale
@@ -543,7 +541,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_IP
-#define ASSISTANT_IP "10.138.100.125"
+#define ASSISTANT_IP "192.168.137.1"
 #endif
 #ifndef ASSISTANT_PORT
 #define ASSISTANT_PORT 8086
@@ -555,7 +553,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
 #endif
 #ifndef ASSISTANT_SCOPE_UART_ENABLE
-#define ASSISTANT_SCOPE_UART_ENABLE 0 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
+#define ASSISTANT_SCOPE_UART_ENABLE 1 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
 #endif
 #ifndef ASSISTANT_SCOPE_UART_DEVICE
 #define ASSISTANT_SCOPE_UART_DEVICE "/dev/ttyS1" // 无线串口设备节点：ttyS0 通常是系统调试串口，默认使用 ttyS1
@@ -849,8 +847,6 @@ static void poll_and_apply_assistant_pid_params()
 #endif
 }
 
-static float g_lateral_acc_speed_limit_last = 0.0f; // 横向加速度限速后的速度上限（单位：速度指令）：0 表示本帧未触发限速，供串口示波器第 8 通道观察
-
 static void send_assistant_scope_uart_once()
 {
 #if ASSISTANT_SCOPE_UART_ENABLE
@@ -937,7 +933,7 @@ static void update_main_image_fps_stat()
     if(elapsed_ms >= 1000)
     {
         g_main_image_fps = (elapsed_ms > 0) ? (1000.0f * (float)frame_count / (float)elapsed_ms) : 0.0f; // 过去一段时间内的平均整帧处理速度
-        printf("[img_fps] %.1f 帧/秒\r\n", g_main_image_fps);                                              // 主图像处理帧率打印：每秒输出一次整套图像主流程实际完成帧数，便于判断红块检测是否拖慢
+        //printf("[img_fps] %.1f 帧/秒\r\n", g_main_image_fps);                                              // 主图像处理帧率打印：每秒输出一次整套图像主流程实际完成帧数，便于判断红块检测是否拖慢
         frame_count = 0;                                              // 清零计数器，开始下一秒窗口统计
         last_tick = now;                                              // 更新时间基准
     }
@@ -1147,7 +1143,7 @@ void motor_control_callback()
     esc_pwm_2.set_duty(fuya_dutyR1);
     // 当前 2ms 内环控制周期读取一次 IMU Z 轴角速度原始值：
     // 这里只保留“这一拍正在转多快”，供角速度环直接闭环，不再回到方向外环里做旧式阻尼。
-    g_gyro_z_snapshot = g_imu_ready ? (float)imu_dev.get_gyro_z() : 0.0f;
+     g_gyro_z_snapshot = g_imu_ready ? (float)imu_dev.get_gyro_z() : 0.0f;
 
     // duty_max 延迟校验标志：确保百分比分母已正确读取
     static bool pwm_info_checked = false;
@@ -4191,7 +4187,6 @@ static void reset_dynamic_speed_smooth_runtime(float speed_value)
     g_dynamic_speed_last_error_px = (float)g_error_snapshot;
     g_dynamic_speed_last_error_valid = 0;
     g_dynamic_speed_unstable_hold_count = 0;
-    g_lateral_acc_speed_limit_last = 0.0f; // 同步清空横向限速显示值，避免固定速度元素里波形仍显示上一帧限速
 }
 
 static float clamp_unit_float(float value)
@@ -4244,39 +4239,6 @@ static float calc_sq_speed_penalty(float signal_abs_px, float deadband_px, float
     }
 
     return gain * extra_signal_px * extra_signal_px; // 统一平方降速量：曲率前馈和误差兜底都复用这一种量纲
-}
-
-static float apply_lateral_acc_speed_limit(float dynamic_speed, float base_speed, float min_speed, float curve_abs_px)
-{
-    g_lateral_acc_speed_limit_last = 0.0f; // 默认表示本帧未触发横向限速；只有真实压低速度时才写入限速值
-    if(!g_lateral_acc_speed_limit_enable || dynamic_speed <= 0.0f || base_speed <= 0.0f)
-    {
-        return dynamic_speed; // 开关关闭或速度无效时完全旁路，不改变原动态速度链
-    }
-
-    float speed_limit = base_speed; // 本帧横向负载允许的最高速度（单位：速度指令）：从基础速度开始逐项收紧
-    const bool curve_limit_valid = (g_lateral_acc_curve_ref_px > 0.0f) &&
-                                   (curve_abs_px > g_lateral_acc_curve_ref_px);
-    if(curve_limit_valid)
-    {
-        const float curve_ratio = g_lateral_acc_curve_ref_px / curve_abs_px; // 曲率限速比例：弯越急，比例越小
-        const float curve_speed_limit = base_speed * sqrtf(curve_ratio);     // 无量纲横向加速度近似：速度上限按 sqrt(ref_curve / current_curve) 衰减
-        if(curve_speed_limit < speed_limit)
-        {
-            speed_limit = curve_speed_limit;
-        }
-    }
-
-    if(speed_limit < min_speed)
-    {
-        speed_limit = min_speed; // 横向限速仍受统一最低速度比例保护，避免限速叠加后拖到过低影响连续性
-    }
-    if(speed_limit < dynamic_speed)
-    {
-        g_lateral_acc_speed_limit_last = speed_limit; // 仅真实压低速度时记录，方便串口示波器判断限速是否生效
-        return speed_limit;
-    }
-    return dynamic_speed;
 }
 
 static bool is_short_preview_speed_slowdown_active()
@@ -4399,7 +4361,6 @@ static float calc_error_sq_dynamic_speed(float base_speed, bool zebra_should_sto
     {
         dynamic_speed *= clamp_unit_float(g_short_preview_speed_slowdown_ratio); // 短线导致预瞄层取不到时，在正常动态降速结果上再乘独立系数；后续仍受最低速度比例保护
     }
-    dynamic_speed = apply_lateral_acc_speed_limit(dynamic_speed, base_speed, min_speed, curve_abs_px); // 横向加速度无量纲限速：限制弯中最高速度，不改变直道和元素固定速度分支
     if(dynamic_speed < min_speed)
     {
         dynamic_speed = min_speed; // 下夹到最低速度比例：防止曲率项与误差项叠加后掉速过猛影响普通弯道和圆环连续性
@@ -4467,7 +4428,6 @@ void speed_juece()
 {
     if(g_red_trigger_pid_brake_active)
     {
-        g_lateral_acc_speed_limit_last = 0.0f; // 红块刹停不走动态限速：清空波形通道，避免显示上一帧限速残留
         speed_act=0;      // 红块刹停调试：图像线程持续给速度环 0 目标，程序继续跑图像/推理但车辆不再恢复速度
         fuya_dutyL1=500;  // 红块刹停时负压/电调保持停车值，避免停车后负压继续工作
         fuya_dutyR1=500;  // 右侧停车值同步维护，保持状态变量一致
@@ -4476,14 +4436,12 @@ void speed_juece()
     const bool zebra_should_stop = ((banmacishu % 2) == 1); // 斑马线奇偶控制：奇数停车、偶数运行；用于起跑/终点跨线控制
     if(chujie == 1 || zebra_should_stop)
     { 
-        g_lateral_acc_speed_limit_last = 0.0f; // 出界/斑马线停车不走动态限速：第 8 波形通道清零表示未生效
         speed_act=0;    // 出界或斑马线停车时清零目标速度：恢复正常安全停车逻辑
         fuya_dutyL1=500;  // 停车时左负压占空比清零：避免电机停了但负压还在工作
         fuya_dutyR1=500;  // 停车时右负压占空比清零：与左侧保持一致
     }
     else if(luzhang == 1)
     {
-        g_lateral_acc_speed_limit_last = 0.0f; // 路障固定速度分支旁路横向限速：保持绕行速度独立可调
         speed_act = g_luzhang_fixed_speed; // 路障绕行使用单独固定速度：避免动态速度被路障状态旁路后直接恢复普通高速
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
@@ -4491,28 +4449,24 @@ void speed_juece()
     else if((g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT) &&
             luzhang == 0 && podao == PODAO_NONE)
     {
-        g_lateral_acc_speed_limit_last = 0.0f; // 分类绕行固定速度不叠加横向限速：避免分类任务速度被普通弯道逻辑压低
         speed_act = g_luzhang_fixed_speed; // 分类左/右绕行真正接管控制时复用路障固定速度；圆环/十字内分类绕行也走同一速度
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
     else if(shizi == 1)
     {
-        g_lateral_acc_speed_limit_last = 0.0f; // 十字固定速度不参与动态限速：保证十字状态机速度调参入口单一
         speed_act = g_shizi_fixed_speed; // 十字状态使用单独固定速度：不叠加普通动态降速，保证十字内速度稳定且调参入口集中
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
     else if(podao != PODAO_NONE)
     {
-        g_lateral_acc_speed_limit_last = 0.0f; // 坡道固定速度不参与动态限速：坡面线形变形时不让普通曲率逻辑抢速度
         speed_act = g_podao_fixed_speed; // 坡道状态使用单独固定速度：避免坡面线形变形时动态控速误降/误升，三段坡道状态统一车速
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
     else if(white_jiansu_flag && !(g_red_slowdown_active && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == PODAO_NONE))
     {
-        g_lateral_acc_speed_limit_last = 0.0f;
         speed_act = jiansu_sudu;
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
@@ -5895,6 +5849,6 @@ void threads_init()
 {
     system_init();
     pit_timer_direction.init_ms(8, direction_control_callback);
-    pit_timer_inner.init_ms(2, motor_control_callback1); // 2ms 电机内环挂正式控制回调：动态速度、缓启动和速度环都从这里进入 PWM 主链
+    pit_timer_inner.init_ms(2, motor_control_callback); // 2ms 电机内环挂正式控制回调：动态速度、缓启动和速度环都从这里进入 PWM 主链
     //pit_timer.init_ms(1,esc_control_callback);
 }

@@ -170,8 +170,8 @@ void IncrementalPIDController::Speed_Measure() // 采样编码器速度(形参�
 { // 函数体开始
     // 读取编码器增量并清零，用于当前控制周期的速度估计
     
-    const int raw_encoder_left = encoder_dir_2.get_count(); // 读左轮 2ms 原始编码器计数：读取后将立即清零
-    const int raw_encoder_right = -encoder_dir_1.get_count(); // 读右轮 2ms 原始编码器计数：保持现有正负方向定义不变
+    const int raw_encoder_left = encoder_dir_1.get_count(); // 读左轮 2ms 原始编码器计数：读取后将立即清零
+    const int raw_encoder_right = -encoder_dir_2.get_count(); // 读右轮 2ms 原始编码器计数：保持现有正负方向定义不变
     
    //const int raw_encoder_left=0;
    //const int raw_encoder_right=0;
@@ -243,8 +243,8 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     const float kGyroDeadband = 5.0f; // 陀螺仪死区（原始计数）：小角速度时屏蔽抖动，避免直道被微小零漂持续扰动
     const float effective_gyro_z = (std::fabs(gyro_z) >= kGyroDeadband) ? gyro_z : 0.0f; // 仅本周期局部生效的角速度：小于死区直接清零，避免无意义布尔比较告警
     const float yaw_rate_err = target_yaw_rate - effective_gyro_z; // 角速度误差=目标角速度-当前角速度：单独联调时可直接验证手动目标是否按正负方向正确生效
-    const float kYawRateIntegralLimit = 850.0f; // 角速度环积分累计上限：防止长时间大弯或 IMU 偏置导致 I 项越积越大
-    const float kYawRateOutputLimit = 7500.0f; // 角速度环 steer 输出上限：避免异常 IMU 数据直接把差速打满
+    const float kYawRateIntegralLimit = 2050.0f; // 角速度环积分累计上限：防止长时间大弯或 IMU 偏置导致 I 项越积越大
+    const float kYawRateOutputLimit = 9500.0f; // 角速度环 steer 输出上限：避免异常 IMU 数据直接把差速打满
 
     if(yaw_loop_disabled)
     {
