@@ -230,7 +230,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -243,7 +243,7 @@ int g_curve_pid_debug_print_interval = 60; // 分段 PID 判断打印间隔（�
 
 uint8_t g_assistant_disconnect_direction_outer = 0; // 角速度环单独联调开关：默认 0 走正常跑车主流程；置 1 时才断开 8ms 方向外环，改为上位机手动下发目标角速度
 float g_assistant_yaw_rate_target = 0.0f; // 上位机手动角速度目标：单独联调角速度环时直接替代方向外环输出，允许正负双向调节
-uint8_t g_assistant_speed_loop_tune_enable = 1; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
+uint8_t g_assistant_speed_loop_tune_enable = 0; // 速度环单独联调开关：默认 0 走整车速度决策；置 1 时忽略图像速度链和方向差速，只用 ch8 目标速度调左右速度环
 float g_assistant_speed_loop_target = 0.0f; // 上位机手动目标速度，单位：编码器计数/2ms 控制周期口径；仅在速度环单独联调开关置 1 时生效
 
 uint8_t g_error_sq_speed_enable = 1; // 误差平方动态速度总开关：0 表示关闭并保持现有车感，1 表示按误差阈值后平方结果动态降低基础速度
@@ -266,7 +266,7 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 90.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 100.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
@@ -290,12 +290,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 5.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 5.0;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 5.5;//右电机12
-float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 5.0;//右电机12
+float I_fx3 = 3.0;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -347,16 +347,16 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    21.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
-    0.1f,   // P_fx2
-    105.5f,   // D_fx//14    //38.5,45.5，160
+    15.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    0.2f,   // P_fx2
+    20.5f,   // D_fx//14    //38.5,45.5，160
     0.3f,   // GKD_legacy
     0.15f,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    3.3f,   // D_gyro，//3.5
+    2.0f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
     32,     // yumao，//28
-    0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
+    0.13f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
     110.0f, // aver_Speed
@@ -364,22 +364,22 @@ static TrackPidProfile g_track_pid_profile_normal =
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    25.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
-    105.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
-    0.3f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
+    16.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    35.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
+    0.1f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
     0.05f,  // I_gyro_curve：弯道角速度环 I，默认先等于普通巡线，避免满弯切换时积分手感突变
-    3.5f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
-    14.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
+    2.0f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
+    13.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
     0.15f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    0.9f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
-    1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
+    1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    1.0f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
 static TrackPidProfile g_track_pid_profile_roundabout =
 {
     23.5f, // P_fx//20.5
     0.1f,  // P_fx2，0.1
-    80.5f,  // D_fx,
+    40.5f,  // D_fx,
     0.1f,  // GKD_legacy
     0.33f,  // P_gyro
     0.01f,  // I_gyro
@@ -394,8 +394,8 @@ static TrackPidProfile g_track_pid_profile_roundabout =
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 900;
-int fuya_dutyR = 900;
+int fuya_dutyL = 500;
+int fuya_dutyR = 500;
 volatile int fuya_dutyL1 = 0;
 volatile int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -547,13 +547,13 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
 #endif
 #ifndef ASSISTANT_SCOPE_UART_ENABLE
-#define ASSISTANT_SCOPE_UART_ENABLE 1 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
+#define ASSISTANT_SCOPE_UART_ENABLE 0 // 无线串口示波器开关：1=主循环每帧通过串口发送一次波形，0=关闭示波器发送；不再通过 TCP 发示波器
 #endif
 #ifndef ASSISTANT_SCOPE_UART_DEVICE
 #define ASSISTANT_SCOPE_UART_DEVICE "/dev/ttyS1" // 无线串口设备节点：ttyS0 通常是系统调试串口，默认使用 ttyS1
@@ -570,7 +570,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_TX_COLOR_ENABLE
-#define ASSISTANT_TX_COLOR_ENABLE 0      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
+#define ASSISTANT_TX_COLOR_ENABLE 1      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
 #endif
 
 #ifndef RED_TRIGGER_BEEP_HOLD_FRAMES
@@ -668,7 +668,7 @@ int xunxian_dir = 0;
 //PIDController pid;
 // incremental_pid 全局实例在 pid.cpp 中定义（此处不要重复定义）
 //Config config;
-int speed_base=9000;
+int speed_base=9800;
 
 float aver_Speed = 1;//85.0f; // 默认巡航目标速度（2ms 编码器计数/控制周期），联调电机时避免占空比过小
 float speed_act;           // 速度环目标输入（当前代码中作为目标速度使用）
@@ -866,10 +866,12 @@ static void send_assistant_scope_uart_once()
         (float)incremental_pid.encoder_right,
         (float)incremental_pid.Speed_Goal_l,
         (float)incremental_pid.Speed_Goal_r,
-        (float)g_error_snapshot,
+        (float)incremental_pid.pwm_left_out,
+        (float)incremental_pid.pwm_right_out,
+       // (float)g_error_snapshot,
         (float)g_gyro_z_snapshot,
         (float)g_yaw_rate_target_snapshot,
-        (float)g_yaw_rate_target_raw_snapshot,
+        //(float)g_yaw_rate_target_raw_snapshot,
     };
     seekfree_assistant_uart_scope::send_oscilloscope(ch, 8);
 #endif
@@ -1233,6 +1235,7 @@ void motor_control_callback()
     }
     else
     {
+        //motor_dir_1.set_level(MOTOR_DIR_FORWARD_LEVEL);
         motor_dir_1.set_level(MOTOR_DIR_REVERSE_LEVEL);//左电机反转方向电平
         pwm_left_out = -pwm_left_signed;//PWM 设备接口只收无符号占空比，反转时改为发送绝对值，方向由 DIR 脚承担
     }
@@ -1244,6 +1247,7 @@ void motor_control_callback()
     }
     else
     {
+        //motor_dir_2.set_level(MOTOR_DIR_FORWARD_LEVER);
         motor_dir_2.set_level(MOTOR_DIR_REVERSE_LEVER);//右电机反转方向电平
         pwm_right_out = -pwm_right_signed;//PWM 设备接口只收无符号占空比，反转时改为发送绝对值，方向由 DIR 脚承担
     }
