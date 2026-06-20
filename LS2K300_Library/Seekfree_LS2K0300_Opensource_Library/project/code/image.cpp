@@ -57,6 +57,9 @@ int g_red_roi_quad_y[4] = {0, 0, 0, 0};          // 红块 ROI 四边形 y 坐�
 int g_red_upper_edge_active = 0;                 // 红块上沿线显示开关：用于在彩图传中直接标出法线框的依据边
 int g_red_upper_edge_x[2] = {0, 0};              // 红块上沿线左右端点 x（基于 320x240 原图坐标系）
 int g_red_upper_edge_y[2] = {0, 0};              // 红块上沿线左右端点 y（基于 320x240 原图坐标系）
+int g_red_lower_edge_active = 0;                 // 原始红块下沿线显示开关：用于在彩图传中对比白黑跳变边
+int g_red_lower_edge_x[2] = {0, 0};              // 原始红块下沿线左右端点 x（基于 320x240 原图坐标系）
+int g_red_lower_edge_y[2] = {0, 0};              // 原始红块下沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
 int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
@@ -130,6 +133,9 @@ static inline void reset_classification_runtime_state()
     g_red_upper_edge_active = 0;   // 红块上沿线关闭：防止图传残留旧上沿
     g_red_upper_edge_x[0] = g_red_upper_edge_x[1] = 0;
     g_red_upper_edge_y[0] = g_red_upper_edge_y[1] = 0;
+    g_red_lower_edge_active = 0;   // 原始红块下沿线关闭：防止图传残留旧下沿
+    g_red_lower_edge_x[0] = g_red_lower_edge_x[1] = 0;
+    g_red_lower_edge_y[0] = g_red_lower_edge_y[1] = 0;
     for(int i = 0; i < 4; i++)
     {
         g_red_roi_quad_x[i] = 0;   // ROI 四边形 x 清零：防止图传残留旧红框
@@ -539,13 +545,13 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 140         // 纯红块最小 R 通道阈值：适当放宽到更深一点的红色，减少因曝光/白平衡波动导致的漏检
+#define RED_PURE_R_MIN 80          // 红块最小 R 通道阈值：组合判断里只做亮度下限，避免暗噪点靠比例误触发
 #endif
-#ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 90         // 纯红块最大 G 通道阈值：放宽绿色容差，兼容相机自动曝光下偏亮的红块
+#ifndef RED_PURE_DOMINANCE_MIN
+#define RED_PURE_DOMINANCE_MIN 25  // 红色优势阈值：要求 R 至少比 max(G,B) 高这么多，减少黄/白区域误判
 #endif
-#ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 90         // 纯红块最大 B 通道阈值：放宽蓝色容差，兼容阴影/白平衡漂移后的红块颜色
+#ifndef RED_PURE_R_PERCENT_MIN
+#define RED_PURE_R_PERCENT_MIN 25  // 红色占比阈值（百分比）：R/(R+G+B) 至少达到该比例，兼容曝光变化同时抑制灰白区域
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，优先保证绕行触发时机，不再为省算力牺牲反应速度
@@ -1585,7 +1591,7 @@ bool initCamera()
         g_lq_camera.reset();
         return false;
     }
-    if(!g_lq_camera->set_exposure_manual(100)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
+    if(!g_lq_camera->set_exposure_manual(70)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
     {
         g_lq_camera->stop_collect();
         g_lq_camera.reset();
@@ -4637,6 +4643,16 @@ static void debug_print_points_array(const char* name, const float pts[][2], int
     {
         cv::line(img, pts[i], pts[(i + 1) & 3], cv::Scalar(0, 0, 255), 1); // 红色 ROI 四边形：显示真实分类裁剪范围，不再显示外接矩形
     }
+    if(g_red_lower_edge_active)
+    {
+        const cv::Point lower_left(
+            clip((int)(g_red_lower_edge_x[0] * scale_x + 0.5f), 0, img.cols - 1),
+            clip((int)(g_red_lower_edge_y[0] * scale_y + 0.5f), 0, img.rows - 1));
+        const cv::Point lower_right(
+            clip((int)(g_red_lower_edge_x[1] * scale_x + 0.5f), 0, img.cols - 1),
+            clip((int)(g_red_lower_edge_y[1] * scale_y + 0.5f), 0, img.rows - 1));
+        cv::line(img, lower_left, lower_right, cv::Scalar(255, 0, 0), 1); // 蓝色原始红块下沿线：显示最初白黑跳变定位到的红块下边
+    }
 }
 
 static void draw_track_overlay_color(cv::Mat& img, float scale_x, float scale_y)
@@ -5018,21 +5034,12 @@ static RedEdgeScanConfig make_red_edge_scan_config_160()
     };
 }
 
-static uint8_t get_red_scan_binary_pixel(const cv::Mat* binary_image, int x, int y)
-{
-    if(binary_image != nullptr && !binary_image->empty())
-    {
-        return (binary_image->ptr<uint8_t>(y)[x] > 127) ? 1 : 0;
-    }
-    return Pixle[y][x];
-}
-
 static bool is_pure_red_pixel_bgr(const cv::Vec3b& pixel)
 {
     const int b = pixel[0]; // 当前像素 B 通道值（0~255）：OpenCV 默认 BGR 排列
     const int g = pixel[1]; // 当前像素 G 通道值（0~255）：用于排除偏黄/偏白区域
     const int r = pixel[2]; // 当前像素 R 通道值（0~255）：红块必须达到该通道下限
-    return (r >= RED_PURE_R_MIN) && (g <= RED_PURE_G_MAX) && (b <= RED_PURE_B_MAX);
+    return is_red_pixel_dominant_bgr(b, g, r, RED_PURE_R_MIN, RED_PURE_DOMINANCE_MIN, RED_PURE_R_PERCENT_MIN);
 }
 
 static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge_y)
@@ -5168,7 +5175,7 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
                                                     RedTriggerComponent* slowdown_best,
                                                     RedTriggerComponent* trigger_best)
 {
-    const RedTriggerComponent empty = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const RedTriggerComponent empty = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     if(slowdown_best) *slowdown_best = empty; // 红块提前减速候选清空：本函数单帧重算，防止上一帧残留
     if(trigger_best) *trigger_best = empty;   // 红块正式触发候选清空：本函数单帧重算，防止上一帧残留
     if(src_bgr.empty() || src_bgr.cols <= 0 || src_bgr.rows <= 0)
@@ -5176,124 +5183,100 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
         return;
     }
 
-    const int black_run_min = (scan_cfg.black_run_min > 1) ? scan_cfg.black_run_min : 1;             // 白黑跳变后的连续黑点最小确认长度：异常配置时至少检查 1 行
-    if(src_bgr.cols <= 2 || src_bgr.rows < black_run_min + 2)
-    {
-        return;
-    }
-    if(binary_image != nullptr &&
-       (binary_image->empty() || binary_image->cols != src_bgr.cols || binary_image->rows != src_bgr.rows || binary_image->type() != CV_8UC1))
+    (void)binary_image; // 现在红块底边直接由彩色图红色像素确定，不再依赖二值白黑跳变
+    if(src_bgr.cols <= 2 || src_bgr.rows <= 0)
     {
         return;
     }
 
-    const int scan_start_y = clip(scan_cfg.scan_start_y, black_run_min + 1, src_bgr.rows - 1);       // 扫描起始行（单位：像素行）：从下往上找红块白黑跳变
-    const int scan_top_y = black_run_min;                                                           // 扫描最上边界（单位：像素行）：至少保留连续黑点检查需要的行数
+    const int scan_start_y = clip(scan_cfg.scan_start_y, 0, src_bgr.rows - 1);                      // 扫描起始行（单位：像素行）：从下往上直接找红块底边
+    const int scan_top_y = 0;                                                                       // 红色底边扫描最上边界
     const int scan_x0 = clip(scan_cfg.scan_x_min, 1, src_bgr.cols - 2);                              // 扫描左列（单位：像素列）
     const int scan_x1 = clip(scan_cfg.scan_x_max, scan_x0, src_bgr.cols - 2);                        // 扫描右列（单位：像素列）
     const int scan_y_step = (scan_cfg.scan_y_step > 1) ? scan_cfg.scan_y_step : 1;                   // 纵向扫描步长：默认两行一跳，配置异常时退回逐行
     const int scan_x_step = (scan_cfg.scan_x_step > 1) ? scan_cfg.scan_x_step : 1;                   // 横向扫描步长：320 原图路径用 2，阈值可沿用 160 口径
-    const int first_point_scan_down = (scan_cfg.first_point_scan_down > 0) ? scan_cfg.first_point_scan_down : 0; // 第一个有效点后的起扫下移量（单位：像素行）：配置异常时退化为不下移
 
-    int valid_count = 0;                         // 有效红色白黑跳变列数（单位：列）：每列最多计 1 次，作为新触发阈值
-    int first_x = -1;                             // 从小列数到大列数扫描时，第一个有效红色跳变点 x（单位：像素列）
-    int last_x = -1;                              // 从小列数到大列数扫描时，最后一个有效红色跳变点 x（单位：像素列）
-    int first_y = -1;                             // 第一个有效红色白黑跳变点 y（单位：像素行）：后续会用三列上爬结果修正成红块上沿
-    int last_y = -1;                              // 最后一个有效红色白黑跳变点 y（单位：像素行）：后续会用三列上爬结果修正成红块上沿
-    int middle_x = -1;                            // 有效红色跳变点中间列 x：只对 first/middle/last 三列继续上爬找红块上沿，控制算力
-    int middle_y = -1;                            // 有效红色跳变点中间列 y：与 middle_x 配套记录
-    int min_y = src_bgr.rows - 1;                 // 有效红色跳变点最上方 y（单位：像素行）：用于记录候选纵向范围
-    int max_y = 0;                                // 有效红色跳变点最下方 y（单位：像素行）：用于阈值判断和调试打印
-    int sum_x = 0;                                // 有效跳变点 x 坐标累加值（单位：像素列）：用于中心估计兜底
-    int sum_y = 0;                                // 有效跳变点 y 坐标累加值（单位：像素行）：用于中心估计兜底
-    int hit_x[CAMERA_FRAME_W] = {0};              // 有效红色白黑跳变列缓存：扫完后精确取 first/middle/last 三列上爬
-    int hit_y[CAMERA_FRAME_W] = {0};              // 有效红色白黑跳变行缓存：与 hit_x 一一对应
-    int dynamic_scan_start_y = scan_start_y;       // 当前列实际起扫行（单位：像素行）：找到第一个有效点后下移到该点下方 10 行，减少后续纵向搜索
-    bool red_connected_to_track_edge = false;      // 当前候选红色块是否连接边线：一旦贴边，整块按路障特征排除
+    RedBottomEdgePoint red_bottom_points[CAMERA_FRAME_W] = {}; // 每列从下往上遇到的第一个红点：直接作为红块底边候选
+    uint8_t red_connected_to_track[CAMERA_FRAME_W] = {0}; // 对应红色底边点是否贴近赛道边线
+    int red_bottom_count = 0;                    // 红色底边候选点数量（单位：列）：每列最多计 1 个
 
     for(int x = scan_x0; x <= scan_x1; x += scan_x_step)
     {
-        int column_scan_start_y = dynamic_scan_start_y; // 当前列实际起扫行：正常应从白色赛道/红块下方开始向上找红块白黑跳变
-        if(get_red_scan_binary_pixel(binary_image, x, column_scan_start_y) == 0)
+        for(int y = scan_start_y; y >= scan_top_y; y -= scan_y_step)
         {
-            if(column_scan_start_y <= scan_top_y || get_red_scan_binary_pixel(binary_image, x, column_scan_start_y - 1) == 0)
-            {
-                continue; // 起点和上一行都是黑色：当前列大概率已经落在异常黑块内部，直接换下一列减少无效扫描
-            }
-            column_scan_start_y--; // 起点黑但上一行是白：上移到白侧，兼容边缘抖动
-        }
-
-        for(int y = column_scan_start_y; y >= scan_top_y; y -= scan_y_step)
-        {
-            if(get_red_scan_binary_pixel(binary_image, x, y) != 1)
-            {
-                continue; // 当前点不是白点，不能作为“白黑黑”的白侧边界
-            }
-
-            bool black_run_ok = true; // 当前白点上方是否有足够连续黑点：用于确认红块本体
-            for(int k = 1; k <= black_run_min; k++)
-            {
-                if((y - k) < 0 || get_red_scan_binary_pixel(binary_image, x, y - k) != 0)
-                {
-                    black_run_ok = false;
-                    break;
-                }
-            }
-            if(!black_run_ok)
+            if(!is_pure_red_pixel_bgr(src_bgr.at<cv::Vec3b>(y, x)))
             {
                 continue;
             }
 
-            if(is_red_near_binary_edge(src_bgr, x, y))
+            uint8_t edge_connected = 0;
+            const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
+            const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
+            if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
             {
-                const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
-                const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
-                if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
-                {
-                    red_connected_to_track_edge = true; // 红色点贴近当前边线，说明更像红色路障连接边线，后面整块不触发分类
-                }
-                if(first_x < 0)
-                {
-                    first_x = x; // 按列从小到大扫描，第一次命中的有效点就是左边界
-                    first_y = y; // 同步记录左边界上沿 y，后面和右边界一起算斜率
-                    dynamic_scan_start_y = clip(y + first_point_scan_down, scan_top_y, scan_start_y); // 后续列从第一个有效点下方开始扫，仍完整遍历列范围以确定大小
-                }
-                last_x = x;      // 按列从小到大扫描，持续更新最后一次命中的有效点作为右边界
-                last_y = y;      // 同步记录右边界上沿 y，用于估计识别板倾斜方向
-                if(valid_count < CAMERA_FRAME_W)
-                {
-                    hit_x[valid_count] = x;
-                    hit_y[valid_count] = y;
-                }
-                if(y < min_y) min_y = y;
-                if(y > max_y) max_y = y;
-                sum_x += x;
-                sum_y += y;
-                valid_count++;
+                edge_connected = 1; // 红色点贴近当前边线，说明更像红色路障连接边线，后面整块不触发分类
             }
-            break; // 每一列只取第一个白黑跳变点，保持低算力扫描方式
+            if(red_bottom_count < CAMERA_FRAME_W)
+            {
+                red_bottom_points[red_bottom_count] = {x, y};
+                red_connected_to_track[red_bottom_count] = edge_connected;
+                red_bottom_count++;
+            }
+            break; // 每一列只取第一个红点作为底边，找到后不再继续向上找
         }
     }
 
-    if(valid_count <= 0)
+    if(red_bottom_count <= 0)
     {
         return;
+    }
+    const RedBottomEdgeGroup bottom_group = select_red_bottom_edge_group(red_bottom_points, red_bottom_count, scan_x_step);
+    if(!bottom_group.valid)
+    {
+        return;
+    }
+
+    bool red_connected_to_track_edge = false;      // 当前候选红色块是否连接边线：一旦贴边，整块按路障特征排除
+    for(int i = bottom_group.start_idx; i <= bottom_group.end_idx; i++)
+    {
+        if(red_connected_to_track[i])
+        {
+            red_connected_to_track_edge = true;
+            break;
+        }
     }
     if(red_connected_to_track_edge)
     {
         return; // 红色候选块连接当前边线：通常是红色路障，不生成 ROI、不减速、不触发 NCNN 分类
     }
 
-    if(middle_x < 0)
+    int valid_count = 0;                         // 选中连续红色底边列数（单位：列）：作为减速/触发阈值
+    int first_x = red_bottom_points[bottom_group.start_idx].x; // 红色底边左端 x
+    int last_x = red_bottom_points[bottom_group.end_idx].x;    // 红色底边右端 x
+    int first_y = red_bottom_points[bottom_group.start_idx].y; // 红色底边左端 y，后续会用上沿 y 覆盖
+    int last_y = red_bottom_points[bottom_group.end_idx].y;    // 红色底边右端 y，后续会用上沿 y 覆盖
+    const int middle_idx = bottom_group.start_idx + (bottom_group.point_count / 2);
+    const int middle_x = red_bottom_points[middle_idx].x;      // 红色底边中间列 x
+    const int middle_y = red_bottom_points[middle_idx].y;      // 红色底边中间列 y
+    int min_y = src_bgr.rows - 1;                 // 选中红色底边/上沿点最上方 y（单位：像素行）
+    int max_y = 0;                                // 选中红色底边/上沿点最下方 y（单位：像素行）
+    int sum_x = 0;                                // 选中红色底边 x 坐标累加值（单位：像素列）
+    int sum_y = 0;                                // 选中红色底边 y 坐标累加值（单位：像素行）
+    for(int i = bottom_group.start_idx; i <= bottom_group.end_idx; i++)
     {
-        const int middle_idx = clip(valid_count / 2, 0, valid_count - 1);
-        middle_x = hit_x[middle_idx];
-        middle_y = hit_y[middle_idx];
+        const int y = red_bottom_points[i].y;
+        if(y < min_y) min_y = y;
+        if(y > max_y) max_y = y;
+        sum_x += red_bottom_points[i].x;
+        sum_y += y;
+        valid_count++;
     }
 
-    const int upper_first_y = find_red_upper_edge_y_in_column(src_bgr, first_x, first_y - 1);
-    const int upper_middle_y = find_red_upper_edge_y_in_column(src_bgr, middle_x, middle_y - 1);
-    const int upper_last_y = find_red_upper_edge_y_in_column(src_bgr, last_x, last_y - 1);
+    const int lower_first_y = first_y; // 保存原始红色底边点：后续 first_y 会被上爬结果改成红块上沿
+    const int lower_last_y = last_y;   // 保存原始红色底边点：用于彩图传画蓝色红块下沿线
+    const int upper_first_y = find_red_upper_edge_y_in_column(src_bgr, first_x, first_y);
+    const int upper_middle_y = find_red_upper_edge_y_in_column(src_bgr, middle_x, middle_y);
+    const int upper_last_y = find_red_upper_edge_y_in_column(src_bgr, last_x, last_y);
     if(upper_first_y < 0 || upper_last_y < 0)
     {
         return; // 左右两列找不到红色转非红色上沿时，不生成 ROI，避免继续用红块下沿误裁
@@ -5319,6 +5302,8 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
         max_y,
         first_y,
         last_y,
+        lower_first_y,
+        lower_last_y,
         valid_count,
         center_x,
         center_y
@@ -5422,6 +5407,9 @@ static void clear_red_roi_cache_and_preview()
     g_red_upper_edge_active = 0;           // 清空红块上沿线：未触发时不画上沿依据线
     g_red_upper_edge_x[0] = g_red_upper_edge_x[1] = 0;
     g_red_upper_edge_y[0] = g_red_upper_edge_y[1] = 0;
+    g_red_lower_edge_active = 0;           // 清空原始红块下沿线：未触发时不画蓝色下沿
+    g_red_lower_edge_x[0] = g_red_lower_edge_x[1] = 0;
+    g_red_lower_edge_y[0] = g_red_lower_edge_y[1] = 0;
     for(int i = 0; i < 4; i++)
     {
         g_red_roi_quad_x[i] = 0;          // 清空 ROI 四边形 x：未触发时不画框
@@ -5440,7 +5428,8 @@ static void cache_red_roi_buffers(const cv::Mat& roi_src,
                                   int box_w,
                                   int box_h,
                                   const RedRoiCorners& roi_corners,
-                                  const RedUpperEdgeLine& upper_edge_line)
+                                  const RedUpperEdgeLine& upper_edge_line,
+                                  const RedLowerEdgeLine& lower_edge_line)
 {
     cv::resize(roi_src, g_red_roi64_cache, cv::Size(64, 64), 0, 0, cv::INTER_LINEAR); // 分类输入固定为 64x64，和现有 NCNN 入口保持一致
 #if SAVE_RED_TRIGGER_FULL_FRAME_ONCE
@@ -5476,6 +5465,14 @@ static void cache_red_roi_buffers(const cv::Mat& roi_src,
         g_red_upper_edge_x[1] = clip((int)(upper_edge_line.right_x + 0.5f), 0, CAMERA_FRAME_W - 1);
         g_red_upper_edge_y[1] = clip((int)(upper_edge_line.right_y + 0.5f), 0, CAMERA_FRAME_H - 1);
     }
+    g_red_lower_edge_active = lower_edge_line.valid ? 1 : 0;
+    if(g_red_lower_edge_active)
+    {
+        g_red_lower_edge_x[0] = clip((int)(lower_edge_line.left_x + 0.5f), 0, CAMERA_FRAME_W - 1);
+        g_red_lower_edge_y[0] = clip((int)(lower_edge_line.left_y + 0.5f), 0, CAMERA_FRAME_H - 1);
+        g_red_lower_edge_x[1] = clip((int)(lower_edge_line.right_x + 0.5f), 0, CAMERA_FRAME_W - 1);
+        g_red_lower_edge_y[1] = clip((int)(lower_edge_line.right_y + 0.5f), 0, CAMERA_FRAME_H - 1);
+    }
 }
 
 static bool build_red_roi_from_component(const cv::Mat& src_bgr,
@@ -5492,6 +5489,7 @@ static bool build_red_roi_from_component(const cv::Mat& src_bgr,
     const int rows = src_bgr.rows;
     const int cols = src_bgr.cols;
     const RedUpperEdgeLine upper_edge_line = make_red_upper_edge_line(trigger_comp);
+    const RedLowerEdgeLine lower_edge_line = make_red_lower_edge_line(trigger_comp);
     if(!upper_edge_line.valid)
     {
         return false;
@@ -5560,7 +5558,7 @@ static bool build_red_roi_from_component(const cv::Mat& src_bgr,
         return false;
     }
 
-    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h, roi_corners, upper_edge_line);
+    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h, roi_corners, upper_edge_line, lower_edge_line);
     return !g_red_roi64_cache.empty();
 }
 
@@ -5608,8 +5606,8 @@ static void update_red_roi_cache_and_preview()
         return;
     }
 
-    RedTriggerComponent slowdown_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // 红块提前减速候选：有效黑白跳变列数阈值低于分类触发，只负责降速
-    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：由 160x120 二值黑白跳变+原图纯红共同确认
+    RedTriggerComponent slowdown_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // 红块提前减速候选：有效黑白跳变列数阈值低于分类触发，只负责降速
+    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：由 160x120 二值黑白跳变+原图纯红共同确认
     const RedEdgeScanConfig scan_160 = make_red_edge_scan_config_160();
     find_red_binary_edge_trigger_components(frame2, nullptr, scan_160, RED_EDGE_SLOWDOWN_MIN_POINTS, RED_EDGE_TRIGGER_MIN_POINTS, &slowdown_comp, &trigger_comp);
     if(!g_red_slowdown_enable)
