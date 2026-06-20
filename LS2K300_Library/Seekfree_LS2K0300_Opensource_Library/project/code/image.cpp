@@ -52,6 +52,11 @@ int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x�
 int g_red_roi_box_y = 0;                        // 红块 ROI 框选左上角 y（基于 320x240 原图坐标系）：仅用于彩图传调试显示
 int g_red_roi_box_w = 0;                        // 红块 ROI 框选宽度（像素，基于 320x240 原图坐标系）：仅用于彩图传调试显示
 int g_red_roi_box_h = 0;                        // 红块 ROI 框选高度（像素，基于 320x240 原图坐标系）：仅用于彩图传调试显示
+int g_red_roi_quad_x[4] = {0, 0, 0, 0};          // 红块 ROI 四边形 x 坐标（基于 320x240 原图坐标系）：用于按真实裁剪范围画框
+int g_red_roi_quad_y[4] = {0, 0, 0, 0};          // 红块 ROI 四边形 y 坐标（基于 320x240 原图坐标系）：用于按真实裁剪范围画框
+int g_red_upper_edge_active = 0;                 // 红块上沿线显示开关：用于在彩图传中直接标出法线框的依据边
+int g_red_upper_edge_x[2] = {0, 0};              // 红块上沿线左右端点 x（基于 320x240 原图坐标系）
+int g_red_upper_edge_y[2] = {0, 0};              // 红块上沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
 int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
@@ -122,6 +127,14 @@ static inline void reset_classification_runtime_state()
     g_red_roi_box_y = 0;           // ROI 框左上角 y 清零：防止图传残留旧红框
     g_red_roi_box_w = 0;           // ROI 框宽度清零：关闭推理后不再画框
     g_red_roi_box_h = 0;           // ROI 框高度清零：关闭推理后不再画框
+    g_red_upper_edge_active = 0;   // 红块上沿线关闭：防止图传残留旧上沿
+    g_red_upper_edge_x[0] = g_red_upper_edge_x[1] = 0;
+    g_red_upper_edge_y[0] = g_red_upper_edge_y[1] = 0;
+    for(int i = 0; i < 4; i++)
+    {
+        g_red_roi_quad_x[i] = 0;   // ROI 四边形 x 清零：防止图传残留旧红框
+        g_red_roi_quad_y[i] = 0;   // ROI 四边形 y 清零：防止图传残留旧红框
+    }
 }
 void update_big_class_flags(int big_class, float confidence)
 {
@@ -473,13 +486,13 @@ static int get_active_tracking_side();
 #define RED_EDGE_SLOWDOWN_MIN_POINTS 2 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
 #endif
 #ifndef RED_EDGE_TRIGGER_MIN_POINTS
-#define RED_EDGE_TRIGGER_MIN_POINTS 10 // 红块正式触发最少有效跳变列数（单位：列）：达到后生成 ROI 并进入现有推理节奏
+#define RED_EDGE_TRIGGER_MIN_POINTS 7 // 红块正式触发最少有效跳变列数（单位：列）：达到后生成 ROI 并进入现有推理节奏
 #endif
 #ifndef RED_EDGE_SLOWDOWN_Y_MIN
 #define RED_EDGE_SLOWDOWN_Y_MIN 5 // 红块提前减速最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才减速
 #endif
 #ifndef RED_EDGE_TRIGGER_Y_MIN
-#define RED_EDGE_TRIGGER_Y_MIN 30 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才允许推理
+#define RED_EDGE_TRIGGER_Y_MIN 43 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
 #endif
 #ifndef RED_EDGE_FIRST_POINT_SCAN_DOWN
 #define RED_EDGE_FIRST_POINT_SCAN_DOWN 10 // 找到第一个有效跳变点后，后续列从该点下方多少行开始扫描（单位：像素行）：减少向上搜索距离但不跳过列遍历
@@ -502,13 +515,16 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef RED_ROI_BOX_W
-#define RED_ROI_BOX_W 35           // 红块触发 ROI 宽度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
+#define RED_ROI_BOX_W 25           // 红块触发 ROI 宽度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 #ifndef RED_ROI_BOX_H
-#define RED_ROI_BOX_H 35           // 红块触发 ROI 高度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
+#define RED_ROI_BOX_H 18           // 红块触发 ROI 高度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 #ifndef RED_ROI_BOTTOM_MARGIN
 #define RED_ROI_BOTTOM_MARGIN 2    // ROI 底边到红块上沿的白色间隔（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
+#endif
+#ifndef RED_ROI_CENTER_X_OFFSET
+#define RED_ROI_CENTER_X_OFFSET 0  // ROI 横向中心偏移（像素，基于 160x120）：正值整体右移，负值整体左移，用于修正目标在框内偏一边
 #endif
 // ---- 触发节奏参数：决定红块出现多久才触发、多久做一次检测/推理 ----
 #ifndef RED_TRIGGER_MIN_FRAMES
@@ -523,13 +539,13 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 170         // 纯红块最小 R 通道阈值：适当放宽到更深一点的红色，减少因曝光/白平衡波动导致的漏检
+#define RED_PURE_R_MIN 140         // 纯红块最小 R 通道阈值：适当放宽到更深一点的红色，减少因曝光/白平衡波动导致的漏检
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 50         // 纯红块最大 G 通道阈值：放宽绿色容差，兼容相机自动曝光下偏亮的红块
+#define RED_PURE_G_MAX 90         // 纯红块最大 G 通道阈值：放宽绿色容差，兼容相机自动曝光下偏亮的红块
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 50         // 纯红块最大 B 通道阈值：放宽蓝色容差，兼容阴影/白平衡漂移后的红块颜色
+#define RED_PURE_B_MAX 90         // 纯红块最大 B 通道阈值：放宽蓝色容差，兼容阴影/白平衡漂移后的红块颜色
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，优先保证绕行触发时机，不再为省算力牺牲反应速度
@@ -4600,14 +4616,27 @@ static void debug_print_points_array(const char* name, const float pts[][2], int
     }
     const float scale_x = (CAMERA_FRAME_W > 0) ? ((float)img.cols / (float)CAMERA_FRAME_W) : 1.0f;   // ROI 框 X 缩放系数：当前记录为 320 原图坐标
     const float scale_y = (CAMERA_FRAME_H > 0) ? ((float)img.rows / (float)CAMERA_FRAME_H) : 1.0f;   // ROI 框 Y 缩放系数：当前记录为 320 原图坐标
-    const int draw_x = clip((int)(g_red_roi_box_x * scale_x + 0.5f), 0, img.cols - 1); // ROI 框左上角 x：按当前彩图传宽度映射
-    const int draw_y = clip((int)(g_red_roi_box_y * scale_y + 0.5f), 0, img.rows - 1); // ROI 框左上角 y：按当前彩图传高度映射
-    const int draw_w = clip((int)(g_red_roi_box_w * scale_x + 0.5f), 1, img.cols - draw_x); // ROI 框宽度：按当前图像尺寸同比映射
-    const int draw_h = clip((int)(g_red_roi_box_h * scale_y + 0.5f), 1, img.rows - draw_y); // ROI 框高度：按当前图像尺寸同比映射
-    cv::rectangle(img,
-                  cv::Rect(draw_x, draw_y, draw_w, draw_h),
-                  cv::Scalar(0, 0, 255),
-                  1); // 红色 ROI 框：红块达阈值后在整帧彩色图上标出分类裁剪区域
+    if(g_red_upper_edge_active)
+    {
+        const cv::Point upper_left(
+            clip((int)(g_red_upper_edge_x[0] * scale_x + 0.5f), 0, img.cols - 1),
+            clip((int)(g_red_upper_edge_y[0] * scale_y + 0.5f), 0, img.rows - 1));
+        const cv::Point upper_right(
+            clip((int)(g_red_upper_edge_x[1] * scale_x + 0.5f), 0, img.cols - 1),
+            clip((int)(g_red_upper_edge_y[1] * scale_y + 0.5f), 0, img.rows - 1));
+        cv::line(img, upper_left, upper_right, cv::Scalar(0, 255, 255), 1); // 黄色红块上沿线：显示法线裁剪框的依据边
+    }
+    cv::Point pts[4];
+    for(int i = 0; i < 4; i++)
+    {
+        pts[i] = cv::Point(
+            clip((int)(g_red_roi_quad_x[i] * scale_x + 0.5f), 0, img.cols - 1),
+            clip((int)(g_red_roi_quad_y[i] * scale_y + 0.5f), 0, img.rows - 1));
+    }
+    for(int i = 0; i < 4; i++)
+    {
+        cv::line(img, pts[i], pts[(i + 1) & 3], cv::Scalar(0, 0, 255), 1); // 红色 ROI 四边形：显示真实分类裁剪范围，不再显示外接矩形
+    }
 }
 
 static void draw_track_overlay_color(cv::Mat& img, float scale_x, float scale_y)
@@ -5390,6 +5419,14 @@ static void clear_red_roi_cache_and_preview()
     g_red_roi_box_y = 0;                  // 清空 ROI 框左上角 y：避免红块消失后还沿用上一帧方框
     g_red_roi_box_w = 0;                  // 清空 ROI 框宽度：未触发时不画框
     g_red_roi_box_h = 0;                  // 清空 ROI 框高度：未触发时不画框
+    g_red_upper_edge_active = 0;           // 清空红块上沿线：未触发时不画上沿依据线
+    g_red_upper_edge_x[0] = g_red_upper_edge_x[1] = 0;
+    g_red_upper_edge_y[0] = g_red_upper_edge_y[1] = 0;
+    for(int i = 0; i < 4; i++)
+    {
+        g_red_roi_quad_x[i] = 0;          // 清空 ROI 四边形 x：未触发时不画框
+        g_red_roi_quad_y[i] = 0;          // 清空 ROI 四边形 y：未触发时不画框
+    }
 }
 
 static void clear_red_infer_event_only()
@@ -5397,7 +5434,13 @@ static void clear_red_infer_event_only()
     g_red_infer_ready_cache = 0;          // 每次检测开始先清空“本次是否触发推理”的事件位，但不立刻清掉上一次的 ROI 框显示
 }
 
-static void cache_red_roi_buffers(const cv::Mat& roi_src, int box_x, int box_y, int box_w, int box_h)
+static void cache_red_roi_buffers(const cv::Mat& roi_src,
+                                  int box_x,
+                                  int box_y,
+                                  int box_w,
+                                  int box_h,
+                                  const RedRoiCorners& roi_corners,
+                                  const RedUpperEdgeLine& upper_edge_line)
 {
     cv::resize(roi_src, g_red_roi64_cache, cv::Size(64, 64), 0, 0, cv::INTER_LINEAR); // 分类输入固定为 64x64，和现有 NCNN 入口保持一致
 #if SAVE_RED_TRIGGER_FULL_FRAME_ONCE
@@ -5418,6 +5461,21 @@ static void cache_red_roi_buffers(const cv::Mat& roi_src, int box_x, int box_y, 
     g_red_roi_box_y = clip(box_y, 0, CAMERA_FRAME_H - 1);                   // 记录 ROI 框左上角 y：以 320x240 原图坐标系为准，供彩图传画框
     g_red_roi_box_w = clip(box_w, 1, CAMERA_FRAME_W - g_red_roi_box_x);     // 记录 ROI 框宽度：限制在 320x240 图像内部
     g_red_roi_box_h = clip(box_h, 1, CAMERA_FRAME_H - g_red_roi_box_y);     // 记录 ROI 框高度：限制在 320x240 图像内部
+    const float quad_x[4] = {roi_corners.top_left_x, roi_corners.top_right_x, roi_corners.bottom_right_x, roi_corners.bottom_left_x};
+    const float quad_y[4] = {roi_corners.top_left_y, roi_corners.top_right_y, roi_corners.bottom_right_y, roi_corners.bottom_left_y};
+    for(int i = 0; i < 4; i++)
+    {
+        g_red_roi_quad_x[i] = clip((int)(quad_x[i] + 0.5f), 0, CAMERA_FRAME_W - 1); // 记录真实 ROI 四边形 x，用于彩图传画线
+        g_red_roi_quad_y[i] = clip((int)(quad_y[i] + 0.5f), 0, CAMERA_FRAME_H - 1); // 记录真实 ROI 四边形 y，用于彩图传画线
+    }
+    g_red_upper_edge_active = upper_edge_line.valid ? 1 : 0;
+    if(g_red_upper_edge_active)
+    {
+        g_red_upper_edge_x[0] = clip((int)(upper_edge_line.left_x + 0.5f), 0, CAMERA_FRAME_W - 1);
+        g_red_upper_edge_y[0] = clip((int)(upper_edge_line.left_y + 0.5f), 0, CAMERA_FRAME_H - 1);
+        g_red_upper_edge_x[1] = clip((int)(upper_edge_line.right_x + 0.5f), 0, CAMERA_FRAME_W - 1);
+        g_red_upper_edge_y[1] = clip((int)(upper_edge_line.right_y + 0.5f), 0, CAMERA_FRAME_H - 1);
+    }
 }
 
 static bool build_red_roi_from_component(const cv::Mat& src_bgr,
@@ -5433,47 +5491,21 @@ static bool build_red_roi_from_component(const cv::Mat& src_bgr,
 
     const int rows = src_bgr.rows;
     const int cols = src_bgr.cols;
-    const float edge_left_x = (float)trigger_comp.minx;
-    const float edge_left_y = (float)trigger_comp.first_y;
-    const float edge_right_x = (float)trigger_comp.maxx;
-    const float edge_right_y = (float)trigger_comp.last_y;
-    const float edge_dx = edge_right_x - edge_left_x;
-    const float edge_dy = edge_right_y - edge_left_y;
-    const float edge_len = std::sqrt(edge_dx * edge_dx + edge_dy * edge_dy);
-    if(edge_len < 1.0f || roi_w <= 1 || roi_h <= 1)
+    const RedUpperEdgeLine upper_edge_line = make_red_upper_edge_line(trigger_comp);
+    if(!upper_edge_line.valid)
+    {
+        return false;
+    }
+    const RedRoiCorners roi_corners = make_red_roi_corners(trigger_comp, roi_w, roi_h, roi_bottom_margin);
+    if(!roi_corners.valid)
     {
         return false;
     }
 
-    const float ux = edge_dx / edge_len; // 红块上沿方向单位向量 x：左端点指向右端点
-    const float uy = edge_dy / edge_len; // 红块上沿方向单位向量 y：左端点指向右端点
-    float nx = -uy;                      // 上沿法线 x：后面会强制选择 y 分量向上的那个方向
-    float ny = ux;                       // 上沿法线 y：图像坐标 y 越小越靠上
-    if(ny > 0.0f)
-    {
-        nx = -nx;
-        ny = -ny;
-    }
-
-    const float edge_mid_x = (edge_left_x + edge_right_x) * 0.5f;
-    const float edge_mid_y = (edge_left_y + edge_right_y) * 0.5f;
-    const float bottom_mid_x = edge_mid_x + nx * (float)roi_bottom_margin;
-    const float bottom_mid_y = edge_mid_y + ny * (float)roi_bottom_margin;
-    const float half_w = ((float)roi_w - 1.0f) * 0.5f;
-    const float roi_span_h = (float)roi_h - 1.0f;
-
-    cv::Point2f top_left(
-        bottom_mid_x - ux * half_w + nx * roi_span_h,
-        bottom_mid_y - uy * half_w + ny * roi_span_h);
-    cv::Point2f top_right(
-        bottom_mid_x + ux * half_w + nx * roi_span_h,
-        bottom_mid_y + uy * half_w + ny * roi_span_h);
-    cv::Point2f bottom_right(
-        bottom_mid_x + ux * half_w,
-        bottom_mid_y + uy * half_w);
-    cv::Point2f bottom_left(
-        bottom_mid_x - ux * half_w,
-        bottom_mid_y - uy * half_w);
+    const cv::Point2f top_left(roi_corners.top_left_x, roi_corners.top_left_y);
+    const cv::Point2f top_right(roi_corners.top_right_x, roi_corners.top_right_y);
+    const cv::Point2f bottom_right(roi_corners.bottom_right_x, roi_corners.bottom_right_y);
+    const cv::Point2f bottom_left(roi_corners.bottom_left_x, roi_corners.bottom_left_y);
 
     const bool corners_inside =
         top_left.x >= 0.0f && top_left.x <= (float)(cols - 1) &&
@@ -5508,13 +5540,13 @@ static bool build_red_roi_from_component(const cv::Mat& src_bgr,
     float max_box_x = top_left.x;
     float min_box_y = top_left.y;
     float max_box_y = top_left.y;
-    const cv::Point2f roi_corners[3] = {top_right, bottom_right, bottom_left};
+    const cv::Point2f box_corners[3] = {top_right, bottom_right, bottom_left};
     for(int i = 0; i < 3; i++)
     {
-        if(roi_corners[i].x < min_box_x) min_box_x = roi_corners[i].x;
-        if(roi_corners[i].x > max_box_x) max_box_x = roi_corners[i].x;
-        if(roi_corners[i].y < min_box_y) min_box_y = roi_corners[i].y;
-        if(roi_corners[i].y > max_box_y) max_box_y = roi_corners[i].y;
+        if(box_corners[i].x < min_box_x) min_box_x = box_corners[i].x;
+        if(box_corners[i].x > max_box_x) max_box_x = box_corners[i].x;
+        if(box_corners[i].y < min_box_y) min_box_y = box_corners[i].y;
+        if(box_corners[i].y > max_box_y) max_box_y = box_corners[i].y;
     }
 
     const int box_x0 = clip((int)std::floor(min_box_x), 0, cols - 1);
@@ -5528,7 +5560,7 @@ static bool build_red_roi_from_component(const cv::Mat& src_bgr,
         return false;
     }
 
-    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h);
+    cache_red_roi_buffers(roi, box_x0, box_y0, box_w, box_h, roi_corners, upper_edge_line);
     return !g_red_roi64_cache.empty();
 }
 

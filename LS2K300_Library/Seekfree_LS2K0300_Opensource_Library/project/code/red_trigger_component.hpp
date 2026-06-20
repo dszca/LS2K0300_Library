@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 struct RedTriggerComponent
 {
     bool valid;    // 是否找到满足“红块上沿跳变点附近为红色”的候选红块
@@ -31,4 +33,95 @@ static inline RedTriggerComponent scale_red_trigger_component_2x(const RedTrigge
     scaled.center_x = src.center_x * 2;
     scaled.center_y = src.center_y * 2;
     return scaled;
+}
+
+struct RedUpperEdgeLine
+{
+    bool valid;
+    float left_x;
+    float left_y;
+    float right_x;
+    float right_y;
+};
+
+static inline RedUpperEdgeLine make_red_upper_edge_line(const RedTriggerComponent& trigger_comp)
+{
+    RedUpperEdgeLine line = {false, 0.0f, 0.0f, 0.0f, 0.0f};
+    if(!trigger_comp.valid || trigger_comp.maxx <= trigger_comp.minx)
+    {
+        return line;
+    }
+
+    line.valid = true;
+    line.left_x = (float)trigger_comp.minx;
+    line.left_y = (float)trigger_comp.first_y;
+    line.right_x = (float)trigger_comp.maxx;
+    line.right_y = (float)trigger_comp.last_y;
+    return line;
+}
+
+struct RedRoiCorners
+{
+    bool valid;
+    float top_left_x;
+    float top_left_y;
+    float top_right_x;
+    float top_right_y;
+    float bottom_right_x;
+    float bottom_right_y;
+    float bottom_left_x;
+    float bottom_left_y;
+};
+
+static inline RedRoiCorners make_red_roi_corners(const RedTriggerComponent& trigger_comp,
+                                                 int roi_w,
+                                                 int roi_h,
+                                                 int roi_bottom_margin,
+                                                 float roi_center_x_offset = 0.0f)
+{
+    RedRoiCorners corners = {false, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    if(!trigger_comp.valid || roi_w <= 1 || roi_h <= 1)
+    {
+        return corners;
+    }
+
+    const float edge_left_x = (float)trigger_comp.minx;
+    const float edge_left_y = (float)trigger_comp.first_y;
+    const float edge_right_x = (float)trigger_comp.maxx;
+    const float edge_right_y = (float)trigger_comp.last_y;
+    const float edge_dx = edge_right_x - edge_left_x;
+    const float edge_dy = edge_right_y - edge_left_y;
+    const float edge_len = std::sqrt(edge_dx * edge_dx + edge_dy * edge_dy);
+    if(edge_len < 1.0f)
+    {
+        return corners;
+    }
+
+    const float ux = edge_dx / edge_len;
+    const float uy = edge_dy / edge_len;
+    float nx = -uy;
+    float ny = ux;
+    if(ny > 0.0f)
+    {
+        nx = -nx;
+        ny = -ny;
+    }
+
+    const float edge_mid_x = (edge_left_x + edge_right_x) * 0.5f + roi_center_x_offset;
+    const float edge_mid_y = (edge_left_y + edge_right_y) * 0.5f;
+    const float bottom_mid_x = edge_mid_x + nx * (float)roi_bottom_margin;
+    const float bottom_mid_y = edge_mid_y + ny * (float)roi_bottom_margin;
+    const float half_w = ((float)roi_w - 1.0f) * 0.5f;
+    const float roi_span_h = (float)roi_h - 1.0f;
+
+    corners.valid = true;
+    corners.top_left_x = bottom_mid_x - ux * half_w + nx * roi_span_h;
+    corners.top_left_y = bottom_mid_y - uy * half_w + ny * roi_span_h;
+    corners.top_right_x = bottom_mid_x + ux * half_w + nx * roi_span_h;
+    corners.top_right_y = bottom_mid_y + uy * half_w + ny * roi_span_h;
+    corners.bottom_right_x = bottom_mid_x + ux * half_w;
+    corners.bottom_right_y = bottom_mid_y + uy * half_w;
+    corners.bottom_left_x = bottom_mid_x - ux * half_w;
+    corners.bottom_left_y = bottom_mid_y - uy * half_w;
+    return corners;
 }
