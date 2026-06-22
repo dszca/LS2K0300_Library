@@ -15,7 +15,9 @@ static inline bool is_red_pixel_dominant_bgr(int b,
     {
         return false;
     }
+    const int blue_margin_min = red_dominance_min + 20; // 蓝/紫区域常见 B 接近 R，要求 R 额外拉开 B 通道
     return (r - max_gb >= red_dominance_min) &&
+           (r - b >= blue_margin_min) &&
            (r * 100 >= sum * red_percent_min);
 }
 
@@ -65,39 +67,17 @@ static inline RedBottomEdgeGroup select_red_bottom_edge_group(const RedBottomEdg
                                                               int point_count,
                                                               int scan_x_step)
 {
+    (void)scan_x_step;
     RedBottomEdgeGroup best = {false, 0, -1, 0};
     if(points == nullptr || point_count <= 0)
     {
         return best;
     }
 
-    const int continuous_step = (scan_x_step > 1) ? scan_x_step : 1;
-    int group_start = 0;
-    for(int i = 1; i <= point_count; i++)
-    {
-        const bool end_of_points = (i >= point_count);
-        const bool continuous = !end_of_points && ((points[i].x - points[i - 1].x) == continuous_step);
-        if(continuous)
-        {
-            continue;
-        }
-
-        const int group_end = i - 1;
-        const int group_point_count = group_end - group_start + 1;
-        if(!best.valid || group_point_count > best.point_count)
-        {
-            best.valid = true;
-            best.start_idx = group_start;
-            best.end_idx = group_end;
-            best.point_count = group_point_count;
-        }
-
-        if(!end_of_points)
-        {
-            group_start = i;
-        }
-    }
-
+    best.valid = true;
+    best.start_idx = 0;
+    best.end_idx = point_count - 1;
+    best.point_count = point_count;
     return best;
 }
 

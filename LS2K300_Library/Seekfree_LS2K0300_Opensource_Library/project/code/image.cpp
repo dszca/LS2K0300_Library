@@ -237,7 +237,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 15000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 14000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -249,7 +249,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -309,12 +309,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 5.0;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 9;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 6;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 5.0;//右电机12
-float I_fx3 = 3.0;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 9;//右电机12
+float I_fx3 = 6;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -366,19 +366,19 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    15.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    18.8f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
     0.2f,   // P_fx2
-    20.5f,   // D_fx//14    //38.5,45.5，160
+    50.5f,   // D_fx//14    //38.5,45.5，160
     0.3f,   // GKD_legacy
-    0.15f,   // P_gyro，//0.2
+    0.11,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    2.0f,   // D_gyro，//3.5
+    3.0f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
     32,     // yumao，//28
-    0.13f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
+    0.12f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    110.0f, // aver_Speed
+    100.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -396,25 +396,25 @@ static CurvePidProfile g_track_pid_profile_normal_curve =
 
 static TrackPidProfile g_track_pid_profile_roundabout =
 {
-    23.5f, // P_fx//20.5
+    15.5f, // P_fx//20.5
     0.1f,  // P_fx2，0.1
-    40.5f,  // D_fx,
+    30.5f,  // D_fx,
     0.1f,  // GKD_legacy
     0.33f,  // P_gyro
     0.01f,  // I_gyro
     3.5f,  // D_gyro
     13.0f, // gyro_target_scale
-    29,    // yumao
-    0.13f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
-    0.9f,  // k_jia
-    1.2f,  // k_jian
+    33,    // yumao
+    0.12f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
+    1.3f,  // k_jia
+    1.1f,  // k_jian
     100.0f, // aver_Speed
 };
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
 
-int fuya_dutyL = 500;
-int fuya_dutyR = 500;
+int fuya_dutyL = 900;
+int fuya_dutyR = 900;
 volatile int fuya_dutyL1 = 0;
 volatile int fuya_dutyR1 = 0;
 int fuya_dutyL2 = 0;
@@ -489,7 +489,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_BLACK_RUN_MIN 2   // 边缘连续像素确认长度（单位：像素行）：分类/路障均用于确认白黑跳变后的连续黑点
 #endif
 #ifndef RED_EDGE_SLOWDOWN_MIN_POINTS
-#define RED_EDGE_SLOWDOWN_MIN_POINTS 2 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
+#define RED_EDGE_SLOWDOWN_MIN_POINTS 100 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
 #endif
 #ifndef RED_EDGE_TRIGGER_MIN_POINTS
 #define RED_EDGE_TRIGGER_MIN_POINTS 7 // 红块正式触发最少有效跳变列数（单位：列）：达到后生成 ROI 并进入现有推理节奏
@@ -545,7 +545,7 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 80          // 红块最小 R 通道阈值：组合判断里只做亮度下限，避免暗噪点靠比例误触发
+#define RED_PURE_R_MIN 120          // 红块最小 R 通道阈值：组合判断里只做亮度下限，避免暗噪点靠比例误触发
 #endif
 #ifndef RED_PURE_DOMINANCE_MIN
 #define RED_PURE_DOMINANCE_MIN 25  // 红色优势阈值：要求 R 至少比 max(G,B) 高这么多，减少黄/白区域误判
@@ -569,7 +569,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -592,7 +592,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_TX_COLOR_ENABLE
-#define ASSISTANT_TX_COLOR_ENABLE 1      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
+#define ASSISTANT_TX_COLOR_ENABLE 0      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
 #endif
 
 #ifndef RED_TRIGGER_BEEP_HOLD_FRAMES
@@ -888,8 +888,8 @@ static void send_assistant_scope_uart_once()
         (float)incremental_pid.encoder_right,
         (float)incremental_pid.Speed_Goal_l,
         (float)incremental_pid.Speed_Goal_r,
-        (float)incremental_pid.pwm_left_out,
-        (float)incremental_pid.pwm_right_out,
+        (float)incremental_pid.pwml,
+        (float)incremental_pid.pwmr,
        // (float)g_error_snapshot,
         (float)g_gyro_z_snapshot,
         (float)g_yaw_rate_target_snapshot,
@@ -5250,7 +5250,7 @@ static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
         return; // 红色候选块连接当前边线：通常是红色路障，不生成 ROI、不减速、不触发 NCNN 分类
     }
 
-    int valid_count = 0;                         // 选中连续红色底边列数（单位：列）：作为减速/触发阈值
+    int valid_count = 0;                         // 选中红色底边列数（单位：列）：横向不要求连续，作为减速/触发阈值
     int first_x = red_bottom_points[bottom_group.start_idx].x; // 红色底边左端 x
     int last_x = red_bottom_points[bottom_group.end_idx].x;    // 红色底边右端 x
     int first_y = red_bottom_points[bottom_group.start_idx].y; // 红色底边左端 y，后续会用上沿 y 覆盖

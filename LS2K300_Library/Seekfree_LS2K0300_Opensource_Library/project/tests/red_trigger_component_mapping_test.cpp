@@ -56,6 +56,8 @@ int main()
     assert(!is_red_pixel_dominant_bgr(25, 145, 170, 90, 30, 42)); // 偏黄橙，R 对 G 优势不足
     assert(!is_red_pixel_dominant_bgr(130, 130, 150, 90, 30, 42)); // 亮灰/偏白，R 优势不足
     assert(!is_red_pixel_dominant_bgr(20, 25, 80, 90, 30, 42));   // 太暗，即使比例像红也不触发
+    assert(!is_red_pixel_dominant_bgr(120, 40, 150, 90, 25, 25)); // 蓝紫色：B 太接近 R，不能只因 R 略高就当红
+    assert(!is_red_pixel_candidate_bgr(120, 40, 150, 90, 25, 25, 150, 90, 8)); // 蓝紫色同样不能走综合红色候选
     assert(is_red_pixel_candidate_bgr(150, 155, 170, 90, 30, 42, 150, 90, 8)); // 红块上沿反光发白，R 仍略占优
     assert(!is_red_pixel_candidate_bgr(160, 160, 165, 90, 30, 42, 150, 90, 8)); // 纯白高光，R 优势不足
 
