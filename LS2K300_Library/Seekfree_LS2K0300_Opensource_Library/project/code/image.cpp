@@ -62,7 +62,7 @@ int g_red_lower_edge_x[2] = {0, 0};              // 原始红块下沿线左右�
 int g_red_lower_edge_y[2] = {0, 0};              // 原始红块下沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
-int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
+int g_red_slowdown_enable = 0; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
 
 // 分类任务模式：由推理结果映射而来，优先级高于普通循迹
 enum
@@ -237,7 +237,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 14000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 8000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -249,7 +249,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -309,12 +309,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 9;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 6;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 9;//右电机12
-float I_fx3 = 6;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.5;//右电机12
+float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -366,49 +366,49 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    18.8f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
-    0.2f,   // P_fx2
-    50.5f,   // D_fx//14    //38.5,45.5，160
+    20.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    0.1f,   // P_fx2
+    80.5f,   // D_fx//14    //38.5,45.5，160
     0.3f,   // GKD_legacy
-    0.11,   // P_gyro，//0.2
+    0.1,   // P_gyro，//0.2
     0.05f,   // I_gyro//0.01
-    3.0f,   // D_gyro，//3.5
+    3.5f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
     32,     // yumao，//28
-    0.12f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
+    0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    100.0f, // aver_Speed
+    95.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    16.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
-    35.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
-    0.1f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
+    17.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    45.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
+    0.12f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
     0.05f,  // I_gyro_curve：弯道角速度环 I，默认先等于普通巡线，避免满弯切换时积分手感突变
-    2.0f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
+    3.0f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
     13.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
-    0.15f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
-    1.0f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
+    0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
+    1.3f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
 static TrackPidProfile g_track_pid_profile_roundabout =
 {
-    15.5f, // P_fx//20.5
+    25.5f, // P_fx//20.5
     0.1f,  // P_fx2，0.1
-    30.5f,  // D_fx,
+    80.5f,  // D_fx,
     0.1f,  // GKD_legacy
-    0.33f,  // P_gyro
+    0.13f,  // P_gyro
     0.01f,  // I_gyro
     3.5f,  // D_gyro
     13.0f, // gyro_target_scale
-    33,    // yumao
-    0.12f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
-    1.3f,  // k_jia
-    1.1f,  // k_jian
-    100.0f, // aver_Speed
+    29,    // yumao
+    0.13f, // Speed_Diffen_xishu：圆环差速系数，单独收口便于和普通巡线分开调
+    0.9f,  // k_jia
+    1.2f,  // k_jian
+    90.0f, // aver_Speed
 };
 
 static uint8_t g_active_track_pid_profile = TRACK_PID_PROFILE_NORMAL; // 当前激活的控制参数档：逐飞助手调参时据此决定正在改哪套参数
@@ -489,7 +489,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_BLACK_RUN_MIN 2   // 边缘连续像素确认长度（单位：像素行）：分类/路障均用于确认白黑跳变后的连续黑点
 #endif
 #ifndef RED_EDGE_SLOWDOWN_MIN_POINTS
-#define RED_EDGE_SLOWDOWN_MIN_POINTS 100 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
+#define RED_EDGE_SLOWDOWN_MIN_POINTS 4 // 红块提前减速最少有效跳变列数（单位：列）：只用于先降速，不直接触发推理
 #endif
 #ifndef RED_EDGE_TRIGGER_MIN_POINTS
 #define RED_EDGE_TRIGGER_MIN_POINTS 7 // 红块正式触发最少有效跳变列数（单位：列）：达到后生成 ROI 并进入现有推理节奏
@@ -545,13 +545,13 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 120          // 红块最小 R 通道阈值：组合判断里只做亮度下限，避免暗噪点靠比例误触发
+#define RED_PURE_R_MIN 120         // 红块最小 R 通道阈值：基础 RGB 三通道独立判断的 R 下限
 #endif
-#ifndef RED_PURE_DOMINANCE_MIN
-#define RED_PURE_DOMINANCE_MIN 25  // 红色优势阈值：要求 R 至少比 max(G,B) 高这么多，减少黄/白区域误判
+#ifndef RED_PURE_G_MAX
+#define RED_PURE_G_MAX 50          // 红块最大 G 通道阈值：基础 RGB 三通道独立判断的 G 上限
 #endif
-#ifndef RED_PURE_R_PERCENT_MIN
-#define RED_PURE_R_PERCENT_MIN 25  // 红色占比阈值（百分比）：R/(R+G+B) 至少达到该比例，兼容曝光变化同时抑制灰白区域
+#ifndef RED_PURE_B_MAX
+#define RED_PURE_B_MAX 50          // 红块最大 B 通道阈值：基础 RGB 三通道独立判断的 B 上限
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，优先保证绕行触发时机，不再为省算力牺牲反应速度
@@ -5039,7 +5039,7 @@ static bool is_pure_red_pixel_bgr(const cv::Vec3b& pixel)
     const int b = pixel[0]; // 当前像素 B 通道值（0~255）：OpenCV 默认 BGR 排列
     const int g = pixel[1]; // 当前像素 G 通道值（0~255）：用于排除偏黄/偏白区域
     const int r = pixel[2]; // 当前像素 R 通道值（0~255）：红块必须达到该通道下限
-    return is_red_pixel_dominant_bgr(b, g, r, RED_PURE_R_MIN, RED_PURE_DOMINANCE_MIN, RED_PURE_R_PERCENT_MIN);
+    return is_red_pixel_basic_bgr(b, g, r, RED_PURE_R_MIN, RED_PURE_G_MAX, RED_PURE_B_MAX);
 }
 
 static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge_y)

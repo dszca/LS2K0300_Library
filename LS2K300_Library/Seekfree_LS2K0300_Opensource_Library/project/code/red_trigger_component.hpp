@@ -2,23 +2,14 @@
 
 #include <cmath>
 
-static inline bool is_red_pixel_dominant_bgr(int b,
-                                             int g,
-                                             int r,
-                                             int red_r_min,
-                                             int red_dominance_min,
-                                             int red_percent_min)
+static inline bool is_red_pixel_basic_bgr(int b,
+                                          int g,
+                                          int r,
+                                          int red_r_min,
+                                          int red_g_max,
+                                          int red_b_max)
 {
-    const int max_gb = (g > b) ? g : b;
-    const int sum = r + g + b;
-    if(r < red_r_min || sum <= 0)
-    {
-        return false;
-    }
-    const int blue_margin_min = red_dominance_min + 20; // 蓝/紫区域常见 B 接近 R，要求 R 额外拉开 B 通道
-    return (r - max_gb >= red_dominance_min) &&
-           (r - b >= blue_margin_min) &&
-           (r * 100 >= sum * red_percent_min);
+    return (r >= red_r_min) && (g <= red_g_max) && (b <= red_b_max);
 }
 
 static inline bool is_red_pixel_highlight_bgr(int b,
@@ -39,14 +30,10 @@ static inline bool is_red_pixel_candidate_bgr(int b,
                                               int g,
                                               int r,
                                               int red_r_min,
-                                              int red_dominance_min,
-                                              int red_percent_min,
-                                              int highlight_r_min,
-                                              int highlight_gb_min,
-                                              int highlight_r_margin_min)
+                                              int red_g_max,
+                                              int red_b_max)
 {
-    return is_red_pixel_dominant_bgr(b, g, r, red_r_min, red_dominance_min, red_percent_min) ||
-           is_red_pixel_highlight_bgr(b, g, r, highlight_r_min, highlight_gb_min, highlight_r_margin_min);
+    return is_red_pixel_basic_bgr(b, g, r, red_r_min, red_g_max, red_b_max);
 }
 
 struct RedBottomEdgePoint

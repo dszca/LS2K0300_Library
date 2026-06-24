@@ -52,14 +52,11 @@ int main()
     assert((int)(lower_line.right_x + 0.5f) == 80);
     assert((int)(lower_line.right_y + 0.5f) == 112);
 
-    assert(is_red_pixel_dominant_bgr(70, 120, 170, 90, 30, 42));  // 曝光后 G 偏高，但 R 仍明显占优
-    assert(!is_red_pixel_dominant_bgr(25, 145, 170, 90, 30, 42)); // 偏黄橙，R 对 G 优势不足
-    assert(!is_red_pixel_dominant_bgr(130, 130, 150, 90, 30, 42)); // 亮灰/偏白，R 优势不足
-    assert(!is_red_pixel_dominant_bgr(20, 25, 80, 90, 30, 42));   // 太暗，即使比例像红也不触发
-    assert(!is_red_pixel_dominant_bgr(120, 40, 150, 90, 25, 25)); // 蓝紫色：B 太接近 R，不能只因 R 略高就当红
-    assert(!is_red_pixel_candidate_bgr(120, 40, 150, 90, 25, 25, 150, 90, 8)); // 蓝紫色同样不能走综合红色候选
-    assert(is_red_pixel_candidate_bgr(150, 155, 170, 90, 30, 42, 150, 90, 8)); // 红块上沿反光发白，R 仍略占优
-    assert(!is_red_pixel_candidate_bgr(160, 160, 165, 90, 30, 42, 150, 90, 8)); // 纯白高光，R 优势不足
+    assert(is_red_pixel_basic_bgr(20, 25, 170, 120, 50, 50));       // 基础 RGB 三通道：R 高，G/B 分别低
+    assert(!is_red_pixel_basic_bgr(20, 55, 170, 120, 50, 50));      // G 单独超上限，不算红
+    assert(!is_red_pixel_basic_bgr(55, 25, 170, 120, 50, 50));      // B 单独超上限，不算红
+    assert(!is_red_pixel_basic_bgr(20, 25, 110, 120, 50, 50));      // R 单独低于下限，不算红
+    assert(!is_red_pixel_candidate_bgr(150, 155, 170, 120, 50, 50)); // 高光/偏白不再走综合候选
 
     const RedBottomEdgePoint red_bottom_points[] = {
         {10, 54},
