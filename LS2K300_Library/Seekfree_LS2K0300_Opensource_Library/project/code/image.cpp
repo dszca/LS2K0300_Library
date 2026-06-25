@@ -46,7 +46,7 @@ volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里�
 static constexpr float kRoundState2ReadyMinErrorLeftPx = 18.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
 static constexpr float kRoundState2ReadyMinErrorRightPx = -18.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
 float g_red_slowdown_speed_scale = 0.5f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
-int g_red_slowdown_hold_distance_max = 8000;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
+int g_red_slowdown_hold_distance_max = 8200;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
 cv::Mat g_red_roi64_cache;                      // 64x64 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
 int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x（基于 320x240 原图坐标系）：仅用于彩图传调试显示
 int g_red_roi_box_y = 0;                        // 红块 ROI 框选左上角 y（基于 320x240 原图坐标系）：仅用于彩图传调试显示
@@ -237,7 +237,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 8000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 7500.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 1.5f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -249,7 +249,7 @@ float P_gyro_curve; // 弯道角速度环 P（单位：转向量/IMU Z 原始计
 float I_gyro_curve; // 弯道角速度环 I（单位：转向量/(IMU Z 原始计数累计)）：满弯滞回打开后替代 I_gyro
 float D_gyro_curve; // 弯道角速度环 D（单位：转向量/IMU Z 原始计数差分）：满弯滞回打开后替代 D_gyro
 float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z 原始计数/转向量）：满弯滞回打开后替代 gyro_target_scale
-uint8_t g_segmented_direction_pid_enable = 0; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
+uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
 float g_curve_pid_straight_score_px = 25.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
 float g_curve_pid_full_curve_score_px = 30.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
@@ -285,7 +285,7 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 100.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 95.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
@@ -309,12 +309,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 4.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 3.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.7;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.7;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 4.5;//右电机12
-float I_fx3 = 3.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.7;//右电机12
+float I_fx3 = 3.7;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -366,7 +366,7 @@ struct CurvePidProfile
 // yumao 参考：31，150速度；//30，12.2v,135速度//29，11.6v,120速度//26，11.8v,速度100;//24,11.81v，速度70;25速度85
 static TrackPidProfile g_track_pid_profile_normal =
 {
-    20.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
+    17.5f,  // P_fx//18.07  //19.3,19.5，29.3，31.5
     0.1f,   // P_fx2
     80.5f,   // D_fx//14    //38.5,45.5，160
     0.3f,   // GKD_legacy
@@ -374,23 +374,23 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.05f,   // I_gyro//0.01
     3.5f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
-    32,     // yumao，//28
+    33,     // yumao，//28
     0.11f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    95.0f, // aver_Speed
+    105.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
 {
-    17.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
-    45.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
+    27.5f,  // P_fx_curve：普通巡线弯道档 P，默认比直道 P 稍强，U 弯不足时优先调大这里
+    75.5f, // D_fx_curve：普通巡线弯道档 D，默认先等于直道 D，防止分段 PID 首次接入改变阻尼手感
     0.12f,  // P_gyro_curve：弯道角速度环 P，默认先等于普通巡线，后续需要弯中更硬再单独调
     0.05f,  // I_gyro_curve：弯道角速度环 I，默认先等于普通巡线，避免满弯切换时积分手感突变
     3.0f,   // D_gyro_curve：弯道角速度环 D，默认先等于普通巡线，后续按弯中抖动再调
     13.0f,  // gyro_target_scale_curve：弯道目标角速度缩放，默认先等于普通巡线
-    0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
-    1.3f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
+    0.12f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
+    1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
     1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
 };
 
@@ -569,7 +569,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -592,7 +592,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_TX_COLOR_ENABLE
-#define ASSISTANT_TX_COLOR_ENABLE 0      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
+#define ASSISTANT_TX_COLOR_ENABLE 1      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
 #endif
 
 #ifndef RED_TRIGGER_BEEP_HOLD_FRAMES
@@ -1591,7 +1591,7 @@ bool initCamera()
         g_lq_camera.reset();
         return false;
     }
-    if(!g_lq_camera->set_exposure_manual(70)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
+    if(!g_lq_camera->set_exposure_manual(100)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
     {
         g_lq_camera->stop_collect();
         g_lq_camera.reset();
