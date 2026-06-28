@@ -30,4 +30,18 @@ static inline uint8_t curve_pid_next_diff_active(float score_px,
     return (score_px >= on_score_px) ? 1 : 0;
 }
 
+static inline float curve_pid_select_base_speed(float normal_speed,
+                                                float curve_speed,
+                                                uint8_t curve_active)
+{
+    return curve_active ? curve_speed : normal_speed;
+}
+
+static inline int curve_pid_select_preview_index(int normal_preview_index,
+                                                 int curve_preview_index,
+                                                 uint8_t curve_active)
+{
+    return curve_active ? curve_preview_index : normal_preview_index;
+}
+
 #endif

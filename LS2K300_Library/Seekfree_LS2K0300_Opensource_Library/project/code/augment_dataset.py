@@ -259,7 +259,7 @@ def parse_args():
     parser.add_argument("--src-root", type=str, required=True, help="输入数据集根目录，例如 dataset_roi")
     parser.add_argument("--dst-root", type=str, required=True, help="输出增强后的数据集根目录，例如 dataset_roi_aug")
     parser.add_argument("--clean", action="store_true", help="若输出目录已存在，先删除再重建")
-    parser.add_argument("--copies", type=int, default=3, help="每张训练图额外生成多少张增强图")
+    parser.add_argument("--copies", type=int, default=1, help="每张训练图额外生成多少张增强图，默认轻量扩增避免数据量膨胀")
     parser.add_argument("--seed", type=int, default=2026, help="随机种子，保证增强结果可复现")
     parser.add_argument("--angle-limit", type=float, default=12.0, help="随机旋转角度绝对值上限（度）")
     parser.add_argument("--scale-jitter", type=float, default=0.08, help="随机缩放扰动幅度，例如 0.08 表示 0.92~1.08")
@@ -273,7 +273,7 @@ def parse_args():
     parser.add_argument("--noise-sigma", type=float, default=6.0, help="高斯噪声标准差")
     parser.add_argument("--flip-prob", type=float, default=0.5, help="随机水平翻转概率；你当前不检测字母，默认打开更利于提升姿态鲁棒性")
     parser.add_argument("--add-rot90", type=int, default=1, help="是否为每张训练图额外生成 90/180/270 三个固定旋转副本，1=开启 0=关闭")
-    parser.add_argument("--add-fixed-flip", type=int, default=1, help="是否为每张训练图额外生成 1 张固定水平翻转副本，1=开启 0=关闭")
+    parser.add_argument("--add-fixed-flip", type=int, default=0, help="是否为每张训练图额外生成 1 张固定水平翻转副本，1=开启 0=关闭")
     return parser.parse_args()
 
 

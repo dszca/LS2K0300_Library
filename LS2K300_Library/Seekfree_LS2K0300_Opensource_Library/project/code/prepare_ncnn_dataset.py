@@ -23,6 +23,9 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 SMALL_TO_BIG = {
     # weapon
+    "武器": "weapon",
+    "枪械": "weapon",
+    "手榴弹": "weapon",
     "weapon": "weapon",
     "gun": "weapon",
     "explosive": "weapon",
@@ -31,6 +34,10 @@ SMALL_TO_BIG = {
     "fire_axe": "weapon",
     "fireaxe": "weapon",
     # supply
+    "物资": "supply",
+    "补给": "supply",
+    "急救包": "supply",
+    "望远镜": "supply",
     "supply": "supply",
     "supplies": "supply",
     "first_aid": "supply",
@@ -44,6 +51,10 @@ SMALL_TO_BIG = {
     "digit": "supply",
     "letter": "supply",
     # vehicle
+    "车辆": "vehicle",
+    "交通工具": "vehicle",
+    "救护车": "vehicle",
+    "装甲车": "vehicle",
     "vehicle": "vehicle",
     "fire_truck": "vehicle",
     "firetruck": "vehicle",

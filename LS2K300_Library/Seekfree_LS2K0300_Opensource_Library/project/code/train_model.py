@@ -392,7 +392,7 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--data-root", type=str, default="dataset_roi_ncnn", help="ImageFolder 数据集根目录")
     p.add_argument("--out-dir", type=str, default="artifacts_ncnn", help="训练产物输出目录")
-    p.add_argument("--img-size", type=int, default=64, help="输入分辨率（当前工程默认 64，与板端 ROI 主链一致）")
+    p.add_argument("--img-size", type=int, default=48, help="输入分辨率（当前工程默认 48，与板端 ROI 主链一致）")
     p.add_argument("--batch-size", type=int, default=64)
     p.add_argument("--epochs", type=int, default=120)
     p.add_argument("--lr", type=float, default=1e-3)

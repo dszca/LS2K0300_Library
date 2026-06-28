@@ -204,7 +204,7 @@ static bool load_test_image_as_roi_input_main(const char* image_path, cv::Mat* r
         return false;
     }
 
-    cv::resize(bgr, *roi_input, cv::Size(64, 64), 0, 0, cv::INTER_LINEAR); // 单图测试统一压到 64x64：与实车 ROI 裁剪后送入 NCNN 的输入尺寸保持一致
+    cv::resize(bgr, *roi_input, cv::Size(48, 48), 0, 0, cv::INTER_LINEAR); // 单图测试统一压到 48x48：与实车 ROI 裁剪后送入 NCNN 的输入尺寸保持一致
     return !roi_input->empty();
 }
 
@@ -388,7 +388,7 @@ int main(int argc, char** argv)
            static int last_print_task_mode = -999;       // 最近一次已打印的任务动作：便于观察分类结果是否改变整车动作
            static uint8_t last_print_infer_done = 0xFF;  // 最近一次已打印的生效状态：区分“同类但置信度未达标”和“同类且已生效”
            cv::Mat roi64;
-           const bool infer_ready = get_red_roi_for_cls(roi64); // 当前仅保留实车主链的“红块触发 ROI 分类”，ROI 默认 64x64
+           const bool infer_ready = get_red_roi_for_cls(roi64); // 当前仅保留实车主链的“红块触发 ROI 分类”，ROI 默认 48x48
            if(!infer_ready && (++wait_tick % 200) == 0)
            {
                // printf("[推理] 未触发: 等待红块阈值触发 lock=%d done=%d\n", g_infer_lock, g_infer_done);

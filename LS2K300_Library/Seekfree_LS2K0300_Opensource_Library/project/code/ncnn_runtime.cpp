@@ -19,8 +19,8 @@ std::vector<std::string> g_fallback_names;
 std::string g_param_path;
 std::string g_bin_path;
 
-constexpr int kInputWidth = 64;
-constexpr int kInputHeight = 64;
+constexpr int kInputWidth = 48;
+constexpr int kInputHeight = 48;
 constexpr int kInputPixelType = ncnn::Mat::PIXEL_BGR2RGB; // OpenCV 摄像头/图片进入工程时默认是 BGR，训练脚本按 RGB 归一化，这里用 NCNN 原生像素转换一次完成纠正
 const float kMeanVals[3] = {123.675f, 116.28f, 103.53f};  // RGB 三通道均值(= ImageNet mean * 255)：需与训练脚本的 Normalize 保持一致
 const float kNormVals[3] = {0.01712475f, 0.017507f, 0.01742919f}; // RGB 三通道缩放系数(= 1 / (std * 255))：板端预处理与训练端标准差严格对齐

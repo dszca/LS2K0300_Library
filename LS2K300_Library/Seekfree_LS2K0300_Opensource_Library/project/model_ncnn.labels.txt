@@ -1,3 +1,3 @@
-supplies
-vehicles
-weapons
+supply
+vehicle
+weapon

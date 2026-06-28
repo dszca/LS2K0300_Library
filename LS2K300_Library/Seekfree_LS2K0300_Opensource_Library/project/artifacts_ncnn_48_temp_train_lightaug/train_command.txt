@@ -1,0 +1,1 @@
+python3 code/train_model.py --data-root dataset_roi_48_temp_train_ncnn_lightaug --out-dir artifacts_ncnn_48_temp_train_lightaug --img-size 48 --batch-size 64 --epochs 120 --patience 12 --target-acc 0.98 --class-weight-mode sqrt_inv --deploy-prefix model_ncnn

@@ -18,5 +18,10 @@ int main()
     assert(curve_pid_next_diff_active(17.9f, on_score, -1.0f, 1) == 0);
     assert(curve_pid_next_diff_active(-1.0f, on_score, hysteresis, 1) == 0);
 
+    assert(curve_pid_select_base_speed(100.0f, 82.0f, 0) == 100.0f);
+    assert(curve_pid_select_base_speed(100.0f, 82.0f, 1) == 82.0f);
+    assert(curve_pid_select_preview_index(33, 24, 0) == 33);
+    assert(curve_pid_select_preview_index(33, 24, 1) == 24);
+
     return 0;
 }
