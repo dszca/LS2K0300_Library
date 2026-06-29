@@ -45,7 +45,7 @@ volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里�
 // 红块误减速时增大 RED_EDGE_SLOWDOWN_MIN_POINTS / RED_EDGE_TRIGGER_MIN_POINTS；来不及减速时先降低有效列数阈值，再减小 g_red_slowdown_speed_scale。
 static constexpr float kRoundState2ReadyMinErrorLeftPx = 15.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
 static constexpr float kRoundState2ReadyMinErrorRightPx = -15.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
-float g_red_slowdown_speed_scale = 0.5f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
+float g_red_slowdown_speed_scale = 0.3f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
 int g_red_slowdown_hold_distance_max = 8200;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
 cv::Mat g_red_roi64_cache;                      // 48x48 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
 int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x（基于 320x240 原图坐标系）：仅用于彩图传调试显示
@@ -62,7 +62,7 @@ int g_red_lower_edge_x[2] = {0, 0};              // 原始红块下沿线左右�
 int g_red_lower_edge_y[2] = {0, 0};              // 原始红块下沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
-int g_red_slowdown_enable = 0; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
+int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
 
 // 分类任务模式：由推理结果映射而来，优先级高于普通循迹
 enum
@@ -311,12 +311,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 6.0;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 5.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 6.3;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 5.3;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 6.0;//右电机12
-float I_fx3 = 5.0;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 6.3;//右电机12
+float I_fx3 = 5.3;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -504,7 +504,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_SLOWDOWN_Y_MIN 5 // 红块提前减速最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才减速
 #endif
 #ifndef RED_EDGE_TRIGGER_Y_MIN
-#define RED_EDGE_TRIGGER_Y_MIN 38 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
+#define RED_EDGE_TRIGGER_Y_MIN 50 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
 #endif
 #ifndef RED_EDGE_FIRST_POINT_SCAN_DOWN
 #define RED_EDGE_FIRST_POINT_SCAN_DOWN 20 // 找到第一个有效跳变点后，后续列从该点下方多少行开始扫描（单位：像素行）：减少向上搜索距离但不跳过列遍历
@@ -575,7 +575,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -659,7 +659,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_DEBUG_PRINT 0            // 强制关闭上位机发送统计打印：仅保留图传/波形功能，不输出发送日志
 
 #ifndef SHIZI_CONFIRM_FRAMES
-#define SHIZI_CONFIRM_FRAMES 3             // 十字确认帧数：连续满足 3 帧才切入十字，避免单侧丢线误触发
+#define SHIZI_CONFIRM_FRAMES 2             // 十字确认帧数：连续满足 3 帧才切入十字，避免单侧丢线误触发
 #endif
 
 #undef MOTOR_DEBUG_PRINT
@@ -1446,11 +1446,7 @@ static void update_segmented_direction_pid_blend()
     static uint8_t blend_valid = 0; // 分段 PID 低通状态有效标志：退出普通巡线后清零，避免元素后残留弯道档
     static float blend_filtered = 0.0f; // 分段 PID 低通状态（单位：0~1）：0=普通巡线档，1=弯道档
 
-    const bool force_curve_for_bypass =
-        g_segmented_direction_pid_enable &&
-        ((luzhang == 1) ||
-         ((g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT) &&
-          g_preview_source_mode != PREVIEW_SOURCE_MID));
+    const bool force_curve_for_bypass = false; // 路障/识别绕行都使用普通 PID，不再强制切弯道 PID
     if(force_curve_for_bypass)
     {
         blend_valid = 1;
@@ -3808,7 +3804,7 @@ void if_shizi()
        if(shizi==1)
        {
        // printf("十字已检测");
-            const int h = (len_shizi < 2000) ? (119 - 40) : NORMAL_SEARCH_START_ROW; // 刚进入十字前2000步上移搜线防丢线，之后恢复普通搜线起始行
+            const int h = (len_shizi < 4000) ? (119 - 40) : NORMAL_SEARCH_START_ROW; // 刚进入十字前2000步上移搜线防丢线，之后恢复普通搜线起始行
             g_shizi_corner_idx_debug = -1;  // 固定高度重搜时不再依赖左右拐点索引
             g_shizi_corner_side_debug = 0;  // 固定高度重搜时不再区分左右来源
             g_shizi_search_h_debug = h;     // 记录十字固定重搜高度，便于上位机核对当前是否已切入十字固定搜线逻辑

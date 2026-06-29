@@ -200,3 +200,32 @@ def test_roi_extract_can_crop_saved_drawn_red_box_pixels():
     assert int(center[0]) < 90
     assert int(center[1]) < 90
     assert int(center[2]) < 90
+
+
+def test_roi_extract_drawn_box_ignores_larger_lower_red_trigger_block():
+    roi_extract = load_module("roi_extract_drawn_box_trigger", CODE_DIR / "roi_extract.py")
+
+    image = np.full((240, 320, 3), 230, dtype=np.uint8)
+    quad = np.array([[98, 52], [149, 52], [149, 90], [98, 90]], dtype=np.int32)
+    image[63:81, 114:134] = (35, 35, 35)
+    cv2.polylines(image, [quad], True, (0, 0, 255), 2)
+    image[106:135, 104:144] = (0, 0, 255)
+
+    result = roi_extract.extract_drawn_red_box_roi(
+        img=image,
+        output_size=48,
+        red_r_min=120,
+        red_g_max=80,
+        red_b_max=80,
+    )
+
+    assert result is not None
+    assert result.roi.shape[:2] == (48, 48)
+    assert result.roi_corners.top_left_y < 70.0
+    center = result.roi[24, 24]
+    assert int(center[0]) < 90
+    assert int(center[1]) < 90
+    assert int(center[2]) < 90
+    b, g, r = cv2.split(result.roi)
+    red = (r >= 120) & (g <= 90) & (b <= 90)
+    assert float(red.mean()) < 0.35

@@ -340,10 +340,15 @@ def extract_drawn_red_box_roi(
             continue
         if width > expected_w * 2.5 or height > expected_h * 2.8:
             continue
+        fill_ratio = float(area) / float(max(1, width * height))
+        if fill_ratio > 0.42:
+            continue
 
         width_penalty = abs(width - expected_w)
+        height_penalty = abs(height - expected_h)
         top_bonus = max(0, 240 - top)
-        score = area * 4 + top_bonus - width_penalty * 3
+        hollow_bonus = int((0.42 - fill_ratio) * 600.0)
+        score = top_bonus + hollow_bonus - width_penalty * 4 - height_penalty * 2
         if score > best_score:
             best_label = label
             best_score = score
