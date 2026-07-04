@@ -36,6 +36,52 @@ static inline bool is_red_pixel_candidate_bgr(int b,
     return is_red_pixel_basic_bgr(b, g, r, red_r_min, red_g_max, red_b_max);
 }
 
+static inline bool is_red_pixel_hsv_bgr(int b,
+                                        int g,
+                                        int r,
+                                        int red_h_low_max,
+                                        int red_h_high_min,
+                                        int red_s_min,
+                                        int red_v_min)
+{
+    const int max_bg = (b > g) ? b : g;
+    const int max_c = (max_bg > r) ? max_bg : r;
+    const int min_bg = (b < g) ? b : g;
+    const int min_c = (min_bg < r) ? min_bg : r;
+    const int delta = max_c - min_c;
+    if(max_c < red_v_min || max_c <= 0)
+    {
+        return false;
+    }
+
+    const float saturation = (float)delta * 255.0f / (float)max_c;
+    if(saturation < (float)red_s_min || delta <= 0)
+    {
+        return false;
+    }
+
+    float hue_deg = 0.0f;
+    if(max_c == r)
+    {
+        hue_deg = 60.0f * (float)(g - b) / (float)delta;
+        if(hue_deg < 0.0f)
+        {
+            hue_deg += 360.0f;
+        }
+    }
+    else if(max_c == g)
+    {
+        hue_deg = 60.0f * (float)(b - r) / (float)delta + 120.0f;
+    }
+    else
+    {
+        hue_deg = 60.0f * (float)(r - g) / (float)delta + 240.0f;
+    }
+
+    const float hue_180 = hue_deg * 0.5f;
+    return hue_180 <= (float)red_h_low_max || hue_180 >= (float)red_h_high_min;
+}
+
 struct RedBottomEdgePoint
 {
     int x;
@@ -49,6 +95,67 @@ struct RedBottomEdgeGroup
     int end_idx;
     int point_count;
 };
+
+struct RedColumnEnvelopeRun
+{
+    bool valid;
+    int start_idx;
+    int end_idx;
+    int point_count;
+};
+
+static inline RedColumnEnvelopeRun select_red_lower_envelope_run(const int* column_x,
+                                                                 const int* lower_y,
+                                                                 int point_count,
+                                                                 int min_points,
+                                                                 int max_y_jump)
+{
+    RedColumnEnvelopeRun best = {false, 0, -1, 0};
+    if(column_x == nullptr || lower_y == nullptr || point_count <= 0)
+    {
+        return best;
+    }
+
+    const int safe_min_points = (min_points > 1) ? min_points : 1;
+    const int safe_max_y_jump = (max_y_jump > 0) ? max_y_jump : 0;
+    int run_start = 0;
+    int best_score = -2147483647;
+    for(int i = 1; i <= point_count; i++)
+    {
+        const bool end_run = (i == point_count) ||
+                             (column_x[i] != column_x[i - 1] + 1) ||
+                             (std::abs(lower_y[i] - lower_y[i - 1]) > safe_max_y_jump);
+        if(!end_run)
+        {
+            continue;
+        }
+
+        const int run_end = i - 1;
+        const int run_count = run_end - run_start + 1;
+        if(run_count >= safe_min_points)
+        {
+            int sum_y = 0;
+            for(int j = run_start; j <= run_end; j++)
+            {
+                sum_y += lower_y[j];
+            }
+            const int avg_y = sum_y / run_count;
+            const int span_x = column_x[run_end] - column_x[run_start] + 1;
+            const int score = run_count * 8 + avg_y * 2 + span_x;
+            if(!best.valid || score > best_score)
+            {
+                best.valid = true;
+                best.start_idx = run_start;
+                best.end_idx = run_end;
+                best.point_count = run_count;
+                best_score = score;
+            }
+        }
+        run_start = i;
+    }
+
+    return best;
+}
 
 static inline RedBottomEdgeGroup select_red_bottom_edge_group(const RedBottomEdgePoint* points,
                                                               int point_count,
@@ -195,6 +302,68 @@ static inline RedRoiCorners make_red_roi_corners(const RedTriggerComponent& trig
 
     const float ux = edge_dx / edge_len;
     const float uy = edge_dy / edge_len;
+    float nx = -uy;
+    float ny = ux;
+    if(ny > 0.0f)
+    {
+        nx = -nx;
+        ny = -ny;
+    }
+
+    const float edge_mid_x = (edge_left_x + edge_right_x) * 0.5f + roi_center_x_offset;
+    const float edge_mid_y = (edge_left_y + edge_right_y) * 0.5f;
+    const float bottom_mid_x = edge_mid_x + nx * (float)roi_bottom_margin;
+    const float bottom_mid_y = edge_mid_y + ny * (float)roi_bottom_margin;
+    const float half_w = ((float)roi_w - 1.0f) * 0.5f;
+    const float roi_span_h = (float)roi_h - 1.0f;
+
+    corners.valid = true;
+    corners.top_left_x = bottom_mid_x - ux * half_w + nx * roi_span_h;
+    corners.top_left_y = bottom_mid_y - uy * half_w + ny * roi_span_h;
+    corners.top_right_x = bottom_mid_x + ux * half_w + nx * roi_span_h;
+    corners.top_right_y = bottom_mid_y + uy * half_w + ny * roi_span_h;
+    corners.bottom_right_x = bottom_mid_x + ux * half_w;
+    corners.bottom_right_y = bottom_mid_y + uy * half_w;
+    corners.bottom_left_x = bottom_mid_x - ux * half_w;
+    corners.bottom_left_y = bottom_mid_y - uy * half_w;
+    return corners;
+}
+
+static inline RedRoiCorners make_red_roi_corners_scaled_angle(const RedTriggerComponent& trigger_comp,
+                                                              int roi_w,
+                                                              int roi_h,
+                                                              int roi_bottom_margin,
+                                                              float angle_scale,
+                                                              float angle_scale_min_deg,
+                                                              float roi_center_x_offset = 0.0f)
+{
+    RedRoiCorners corners = {false, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    if(!trigger_comp.valid || roi_w <= 1 || roi_h <= 1)
+    {
+        return corners;
+    }
+
+    const float edge_left_x = (float)trigger_comp.minx;
+    const float edge_left_y = (float)trigger_comp.first_y;
+    const float edge_right_x = (float)trigger_comp.maxx;
+    const float edge_right_y = (float)trigger_comp.last_y;
+    const float edge_dx = edge_right_x - edge_left_x;
+    const float edge_dy = edge_right_y - edge_left_y;
+    const float edge_len = std::sqrt(edge_dx * edge_dx + edge_dy * edge_dy);
+    if(edge_len < 1.0f)
+    {
+        return corners;
+    }
+
+    float edge_angle = std::atan2(edge_dy, edge_dx);
+    const float edge_angle_abs_deg = std::fabs(edge_angle) * 57.2957795f;
+    if(angle_scale > 0.0f && edge_angle_abs_deg >= angle_scale_min_deg)
+    {
+        edge_angle *= angle_scale;
+    }
+
+    const float ux = std::cos(edge_angle);
+    const float uy = std::sin(edge_angle);
     float nx = -uy;
     float ny = ux;
     if(ny > 0.0f)

@@ -38,6 +38,21 @@ int main()
     assert((int)(shifted_corners.bottom_left_y + 0.5f) == 90);
     assert((int)(shifted_corners.bottom_right_y + 0.5f) == 90);
 
+    const RedTriggerComponent shallow_edge = {true, 40, 98, 80, 104, 100, 106, 108, 112, 20, 60, 110};
+    const RedRoiCorners shallow_scaled = make_red_roi_corners_scaled_angle(shallow_edge, 70, 50, 10, 1.5f, 10.0f);
+    const RedRoiCorners shallow_plain = make_red_roi_corners(shallow_edge, 70, 50, 10);
+    assert(shallow_scaled.valid);
+    assert((int)(shallow_scaled.bottom_left_y + 0.5f) == (int)(shallow_plain.bottom_left_y + 0.5f));
+    assert((int)(shallow_scaled.bottom_right_y + 0.5f) == (int)(shallow_plain.bottom_right_y + 0.5f));
+
+    const RedTriggerComponent steep_edge = {true, 40, 86, 80, 114, 86, 114, 108, 112, 20, 60, 110};
+    const RedRoiCorners steep_scaled = make_red_roi_corners_scaled_angle(steep_edge, 70, 50, 10, 1.5f, 10.0f);
+    const RedRoiCorners steep_plain = make_red_roi_corners(steep_edge, 70, 50, 10);
+    assert(steep_scaled.valid);
+    assert(steep_plain.valid);
+    assert((steep_scaled.bottom_right_y - steep_scaled.bottom_left_y) >
+           (steep_plain.bottom_right_y - steep_plain.bottom_left_y));
+
     const RedUpperEdgeLine upper_line = make_red_upper_edge_line(horizontal_edge);
     assert(upper_line.valid);
     assert((int)(upper_line.left_x + 0.5f) == 40);
@@ -57,6 +72,10 @@ int main()
     assert(!is_red_pixel_basic_bgr(55, 25, 170, 120, 50, 50));      // B 单独超上限，不算红
     assert(!is_red_pixel_basic_bgr(20, 25, 110, 120, 50, 50));      // R 单独低于下限，不算红
     assert(!is_red_pixel_candidate_bgr(150, 155, 170, 120, 50, 50)); // 高光/偏白不再走综合候选
+    assert(is_red_pixel_hsv_bgr(90, 100, 180, 12, 170, 70, 50));    // 反光红：G/B 偏高导致 RGB 易漏，但 HSV 仍应判红
+    assert(!is_red_pixel_hsv_bgr(170, 170, 180, 12, 170, 70, 50));  // 偏白/低饱和反光不算红
+    assert(!is_red_pixel_hsv_bgr(180, 40, 40, 12, 170, 70, 50));    // 蓝色高饱和但 hue 不在红区
+    assert(!is_red_pixel_hsv_bgr(10, 10, 45, 12, 170, 70, 50));     // 过暗红色不算有效定位红
 
     const RedBottomEdgePoint red_bottom_points[] = {
         {10, 54},
@@ -86,6 +105,15 @@ int main()
     assert(two_step_red_group.start_idx == 0);
     assert(two_step_red_group.end_idx == 1);
     assert(two_step_red_group.point_count == 2);
+
+    const int envelope_x[] = {40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51};
+    const int envelope_y[] = {42, 42, 43, 43, 44, 44, 66, 66, 65, 65, 64, 64};
+    const RedColumnEnvelopeRun bottom_envelope =
+        select_red_lower_envelope_run(envelope_x, envelope_y, 12, 5, 3);
+    assert(bottom_envelope.valid);
+    assert(bottom_envelope.start_idx == 6);
+    assert(bottom_envelope.end_idx == 11);
+    assert(bottom_envelope.point_count == 6);
 
     return 0;
 }
