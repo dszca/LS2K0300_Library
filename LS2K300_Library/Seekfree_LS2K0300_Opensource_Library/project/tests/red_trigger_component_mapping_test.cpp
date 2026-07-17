@@ -76,7 +76,6 @@ int main()
     assert(!is_red_pixel_hsv_bgr(170, 170, 180, 12, 170, 70, 50));  // 偏白/低饱和反光不算红
     assert(!is_red_pixel_hsv_bgr(180, 40, 40, 12, 170, 70, 50));    // 蓝色高饱和但 hue 不在红区
     assert(!is_red_pixel_hsv_bgr(10, 10, 45, 12, 170, 70, 50));     // 过暗红色不算有效定位红
-
     const RedBottomEdgePoint red_bottom_points[] = {
         {10, 54},
         {11, 55},
@@ -114,6 +113,40 @@ int main()
     assert(bottom_envelope.start_idx == 6);
     assert(bottom_envelope.end_idx == 11);
     assert(bottom_envelope.point_count == 6);
+
+    const int upper_envelope_x[] = {20, 21, 22, 23, 24, 25, 26, 27};
+    const int upper_envelope_y[] = {64, 63, 62, 12, 13, 14, 15, 16};
+    const RedColumnEnvelopeRun upper_envelope =
+        select_red_upper_envelope_run(upper_envelope_x, upper_envelope_y, 8, 5, 3);
+    assert(upper_envelope.valid);
+    assert(upper_envelope.start_idx == 3);
+    assert(upper_envelope.end_idx == 7);
+    assert(upper_envelope.point_count == 5);
+
+    const int seeded_top_x[] = {30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41};
+    const int seeded_top_y[] = {48, 48, 49, 49, 50, 50, 18, 18, 19, 19, 20, 20};
+    const int seeded_lower_y[] = {56, 56, 56, 56, 56, 56, 40, 40, 40, 40, 40, 40};
+    const RedColumnEnvelopeRun seeded_top_envelope =
+        select_red_seeded_top_envelope_run(seeded_top_x, seeded_top_y, seeded_lower_y, 12, 5, 3);
+    assert(seeded_top_envelope.valid);
+    assert(seeded_top_envelope.start_idx == 0);
+    assert(seeded_top_envelope.end_idx == 5);
+    assert(seeded_top_envelope.point_count == 6);
+
+    const int edge_fit_x[] = {30, 31, 32, 33, 34};
+    const int edge_fit_y[] = {42, 44, 46, 48, 50};
+    const RedEdgeLineFit edge_fit = fit_red_edge_line_from_points(edge_fit_x, edge_fit_y, 0, 4, 5, 120);
+    assert(edge_fit.valid);
+    assert(edge_fit.first_x == 30);
+    assert(edge_fit.last_x == 34);
+    assert(edge_fit.first_y == 42);
+    assert(edge_fit.last_y == 50);
+    assert(edge_fit.min_y == 42);
+    assert(edge_fit.max_y == 50);
+    assert(edge_fit.point_count == 5);
+
+    const RedEdgeLineFit too_short_fit = fit_red_edge_line_from_points(edge_fit_x, edge_fit_y, 0, 3, 5, 120);
+    assert(!too_short_fit.valid);
 
     return 0;
 }

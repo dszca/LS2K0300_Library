@@ -104,6 +104,86 @@ struct RedColumnEnvelopeRun
     int point_count;
 };
 
+struct RedEdgeLineFit
+{
+    bool valid;
+    int first_x;
+    int last_x;
+    int first_y;
+    int last_y;
+    int min_y;
+    int max_y;
+    int center_x;
+    int center_y;
+    int point_count;
+};
+
+static inline RedEdgeLineFit fit_red_edge_line_from_points(const int* column_x,
+                                                           const int* edge_y,
+                                                           int start_idx,
+                                                           int end_idx,
+                                                           int min_points,
+                                                           int image_rows)
+{
+    RedEdgeLineFit fit = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    if(column_x == nullptr || edge_y == nullptr || start_idx < 0 || end_idx < start_idx)
+    {
+        return fit;
+    }
+
+    const int point_count = end_idx - start_idx + 1;
+    const int safe_min_points = (min_points > 1) ? min_points : 1;
+    if(point_count < safe_min_points)
+    {
+        return fit;
+    }
+
+    double sum_x = 0.0;
+    double sum_y = 0.0;
+    double sum_x2 = 0.0;
+    double sum_xy = 0.0;
+    for(int i = start_idx; i <= end_idx; i++)
+    {
+        const double x = (double)column_x[i];
+        const double y = (double)edge_y[i];
+        sum_x += x;
+        sum_y += y;
+        sum_x2 += x * x;
+        sum_xy += x * y;
+    }
+
+    const double denom = (double)point_count * sum_x2 - sum_x * sum_x;
+    double slope = 0.0;
+    double intercept = sum_y / (double)point_count;
+    if(std::fabs(denom) > 0.0001)
+    {
+        slope = ((double)point_count * sum_xy - sum_x * sum_y) / denom;
+        intercept = (sum_y - slope * sum_x) / (double)point_count;
+    }
+
+    const int row_max = (image_rows > 0) ? (image_rows - 1) : 0;
+    const int first_x = column_x[start_idx];
+    const int last_x = column_x[end_idx];
+    int first_y = (int)(slope * (double)first_x + intercept + 0.5);
+    int last_y = (int)(slope * (double)last_x + intercept + 0.5);
+    if(first_y < 0) first_y = 0;
+    if(first_y > row_max) first_y = row_max;
+    if(last_y < 0) last_y = 0;
+    if(last_y > row_max) last_y = row_max;
+
+    fit.valid = true;
+    fit.first_x = first_x;
+    fit.last_x = last_x;
+    fit.first_y = first_y;
+    fit.last_y = last_y;
+    fit.min_y = first_y < last_y ? first_y : last_y;
+    fit.max_y = first_y > last_y ? first_y : last_y;
+    fit.center_x = (first_x + last_x) / 2;
+    fit.center_y = (int)(sum_y / (double)point_count + 0.5);
+    fit.point_count = point_count;
+    return fit;
+}
+
 static inline RedColumnEnvelopeRun select_red_lower_envelope_run(const int* column_x,
                                                                  const int* lower_y,
                                                                  int point_count,
@@ -142,6 +222,113 @@ static inline RedColumnEnvelopeRun select_red_lower_envelope_run(const int* colu
             const int avg_y = sum_y / run_count;
             const int span_x = column_x[run_end] - column_x[run_start] + 1;
             const int score = run_count * 8 + avg_y * 2 + span_x;
+            if(!best.valid || score > best_score)
+            {
+                best.valid = true;
+                best.start_idx = run_start;
+                best.end_idx = run_end;
+                best.point_count = run_count;
+                best_score = score;
+            }
+        }
+        run_start = i;
+    }
+
+    return best;
+}
+
+static inline RedColumnEnvelopeRun select_red_upper_envelope_run(const int* column_x,
+                                                                 const int* upper_y,
+                                                                 int point_count,
+                                                                 int min_points,
+                                                                 int max_y_jump)
+{
+    RedColumnEnvelopeRun best = {false, 0, -1, 0};
+    if(column_x == nullptr || upper_y == nullptr || point_count <= 0)
+    {
+        return best;
+    }
+
+    const int safe_min_points = (min_points > 1) ? min_points : 1;
+    const int safe_max_y_jump = (max_y_jump > 0) ? max_y_jump : 0;
+    int run_start = 0;
+    int best_score = -2147483647;
+    for(int i = 1; i <= point_count; i++)
+    {
+        const bool end_run = (i == point_count) ||
+                             (column_x[i] != column_x[i - 1] + 1) ||
+                             (std::abs(upper_y[i] - upper_y[i - 1]) > safe_max_y_jump);
+        if(!end_run)
+        {
+            continue;
+        }
+
+        const int run_end = i - 1;
+        const int run_count = run_end - run_start + 1;
+        if(run_count >= safe_min_points)
+        {
+            int sum_y = 0;
+            for(int j = run_start; j <= run_end; j++)
+            {
+                sum_y += upper_y[j];
+            }
+            const int avg_y = sum_y / run_count;
+            const int span_x = column_x[run_end] - column_x[run_start] + 1;
+            const int score = run_count * 8 - avg_y * 2 + span_x;
+            if(!best.valid || score > best_score)
+            {
+                best.valid = true;
+                best.start_idx = run_start;
+                best.end_idx = run_end;
+                best.point_count = run_count;
+                best_score = score;
+            }
+        }
+        run_start = i;
+    }
+
+    return best;
+}
+
+static inline RedColumnEnvelopeRun select_red_seeded_top_envelope_run(const int* column_x,
+                                                                        const int* upper_y,
+                                                                        const int* lower_y,
+                                                                        int point_count,
+                                                                        int min_points,
+                                                                        int max_y_jump)
+{
+    RedColumnEnvelopeRun best = {false, 0, -1, 0};
+    if(column_x == nullptr || upper_y == nullptr || lower_y == nullptr || point_count <= 0)
+    {
+        return best;
+    }
+
+    const int safe_min_points = (min_points > 1) ? min_points : 1;
+    const int safe_max_y_jump = (max_y_jump > 0) ? max_y_jump : 0;
+    int run_start = 0;
+    int best_score = -2147483647;
+    for(int i = 1; i <= point_count; i++)
+    {
+        const bool end_run = (i == point_count) ||
+                             (column_x[i] != column_x[i - 1] + 1) ||
+                             (std::abs(upper_y[i] - upper_y[i - 1]) > safe_max_y_jump);
+        if(!end_run)
+        {
+            continue;
+        }
+
+        const int run_end = i - 1;
+        const int run_count = run_end - run_start + 1;
+        if(run_count >= safe_min_points)
+        {
+            int sum_lower_y = 0;
+            for(int j = run_start; j <= run_end; j++)
+            {
+                sum_lower_y += lower_y[j];
+            }
+            const int average_lower_y = sum_lower_y / run_count;
+            const int span_x = column_x[run_end] - column_x[run_start] + 1;
+            const int score = run_count * 8 + average_lower_y * 2 + span_x;
             if(!best.valid || score > best_score)
             {
                 best.valid = true;

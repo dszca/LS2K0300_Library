@@ -128,7 +128,6 @@ void update_direction_outer_loop_8ms() // 8ms 方向外环：纯跟踪误差 -> 
         reset_track_error_history_8ms((float)g_error_snapshot); // 联调期间仅同步最新图像误差到历史缓存：退出联调恢复方向外环时避免 D 项首拍突跳
         return;
     }
-
     const float speed_goal_now = speed_act; // 当前基础速度指令，单位：编码器计数/原速度口径控制周期，仅用于判断是否处于停车状态
     if((speed_goal_now > -1e-3f) && (speed_goal_now < 1e-3f))
     {

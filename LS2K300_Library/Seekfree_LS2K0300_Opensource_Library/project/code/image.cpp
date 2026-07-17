@@ -8,6 +8,7 @@
 #include "image.h"
 #include "pid_select.h"
 #include "curve_pid_hysteresis.hpp"
+#include "red_boundary_trigger.hpp"
 #include "red_trigger_component.hpp"
 #include "Rot.h" // 逆透视函数声明：优先复用 Rot.c 中的映射表与矩阵实现
 #include "seekfree_assistant_tcp_debug.hpp"
@@ -37,14 +38,14 @@ volatile uint8_t g_red_roi_preview_active = 0;  // 红块 ROI 框选有效标志
 volatile uint8_t g_red_infer_ready_cache = 0;   // 推理触发缓存标志：1 表示本帧已准备好 48x48 ROI，等待 main.cpp 取走并推理
 volatile uint8_t g_class_prepare_active = 0;    // 分类准备态标志：红块已稳定触发但 NCNN 结果未生效时置 1，用于提前缩短预瞄减少绕行滞后
 volatile uint8_t g_red_trigger_pid_brake_active = 0; // 红块触发 PID 刹停锁定标志：1=速度目标持续压为 0，程序继续采集/图传/推理，仅用于调试触发距离
-volatile uint8_t g_red_slowdown_active = 0;     // 红块提前减速状态：1=红色白黑跳变有效列数达到减速阈值，速度决策在普通状态下叠加减速系数
+volatile uint8_t g_red_slowdown_active = 0;     // 红块提前减速状态：1=RGB 红色连通块边界有效列数达到减速阈值，速度决策在普通状态下叠加减速系数
 volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里程（单位：左右编码器绝对步数和）：触发减速后累计，模型任务/路障/超时任一成立后清零
 // ===================== 本轮新增调参总区 =====================
 // 调参顺序：先看圆环2最小误差，再调红块提前减速阈值，最后调红块减速系数。
 // 圆环2后半段仍转不够时适当增大 kRoundState2ReadyMinError*；出现过度内切或反打时先减小该值。
 // 红块误减速时增大 RED_EDGE_SLOWDOWN_MIN_POINTS / RED_EDGE_TRIGGER_MIN_POINTS；来不及减速时先降低有效列数阈值，再减小 g_red_slowdown_speed_scale。
-static constexpr float kRoundState2ReadyMinErrorLeftPx = 15.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
-static constexpr float kRoundState2ReadyMinErrorRightPx = -15.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
+static constexpr float kRoundState2ReadyMinErrorLeftPx = 13.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
+static constexpr float kRoundState2ReadyMinErrorRightPx = -13.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
 float g_red_slowdown_speed_scale = 0.3f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
 int g_red_slowdown_hold_distance_max = 8200;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
 cv::Mat g_red_roi64_cache;                      // 48x48 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
@@ -62,7 +63,7 @@ int g_red_lower_edge_x[2] = {0, 0};              // 原始红块下沿线左右�
 int g_red_lower_edge_y[2] = {0, 0};              // 原始红块下沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
-int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许红色白黑跳变达到阈值后压低普通巡线速度，0=只触发分类不提前减速
+int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许 RGB 红色连通块达到阈值后压低普通巡线速度，0=只触发分类不提前减速
 
 // 分类任务模式：由推理结果映射而来，优先级高于普通循迹
 enum
@@ -94,6 +95,7 @@ int g_preview_source_mode = PREVIEW_SOURCE_MID; // 当前预瞄点来源模式�
 int g_class_prepare_yumao = 16;                         // 分类准备态预瞄点索引（单位：重采样点）：红块已确认但结果未返回时提前收近预瞄，减少“冲过去才绕”的滞后
 int g_class_fixed_turn_out_distance = 2000;              // 分类左/右绕行保持里程前半段（单位：左右编码器绝对步数和）：沿边线绕行时参与总保持距离计算
 int g_class_fixed_turn_back_distance = 2000;             // 分类左/右绕行保持里程后半段（单位：左右编码器绝对步数和）：沿边线绕行时参与总保持距离计算
+int g_class_raoxing_min_error_distance = 1500;           // 分类左/右绕行最小误差保持里程（单位：左右编码器绝对步数和）：任务开始即强制绕行方向，达到该值后恢复图像误差
 float g_class_edge_lost_fallback_error_px = 25.0f;       // 分类沿边线绕行丢边线兜底误差（单位：像素）：只在对应边线预瞄点取不到时按绕行方向给固定误差，防止误差回零
 float g_luzhang_edge_lost_fallback_error_px = 25.0f;     // 路障沿边线绕行丢边线兜底误差（单位：像素）：只在对应边线预瞄点取不到时按路障方向给固定误差，防止绕行突然回正
 
@@ -287,7 +289,7 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 91.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 85.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
@@ -311,12 +313,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 5.0;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 4.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 4.9;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 3.9;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 5.0;//右电机12
-float I_fx3 = 4.0;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 4.9;//右电机12
+float I_fx3 = 3.9;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -396,7 +398,7 @@ static CurvePidProfile g_track_pid_profile_normal_curve =
     0.13f,  // Speed_Diffen_xishu_curve：弯道差速系数，先等于当前普通差速系数，避免首次接入突变
     1.0f,   // k_jia_curve：弯道加速侧差速系数，默认沿用普通巡线
     1.1f,   // k_jian_curve：弯道减速侧差速系数，默认沿用普通巡线
-    75.0f,  // aver_Speed_curve：普通巡线进入弯道 PID 档后的单独基础速度
+    70.0f,  // aver_Speed_curve：普通巡线进入弯道 PID 档后的单独基础速度
     30,     // yumao_curve：普通巡线进入弯道 PID 档后的单独预瞄点
 };
 
@@ -452,6 +454,7 @@ static void init_imu_sensor()
     g_imu_ready = 1; // 识别到有效 IMU 后才允许 2ms 角速度环读取 Z 轴角速度
     // printf("[imu] init success, type=%d, use gyro_z_raw\r\n", (int)imu_type);
 }
+
 // 纯跟踪误差在文件后部定义，这里先声明供前面调试/控制使用
 extern float error;
 
@@ -501,7 +504,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_TRIGGER_MIN_POINTS 7 // 红块正式触发最少有效跳变列数（单位：列）：达到后生成 ROI 并进入现有推理节奏
 #endif
 #ifndef RED_EDGE_SLOWDOWN_Y_MIN
-#define RED_EDGE_SLOWDOWN_Y_MIN 5 // 红块提前减速最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才减速
+#define RED_EDGE_SLOWDOWN_Y_MIN 10 // 红块提前减速最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才减速
 #endif
 #ifndef RED_EDGE_TRIGGER_Y_MIN
 #define RED_EDGE_TRIGGER_Y_MIN 50 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
@@ -519,7 +522,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_TRACK_CONNECT_Y_GAP 3 // 红块连接边线纵向判定阈值（单位：像素行）：只比较候选红点附近的边线点，避免远处边线误排除
 #endif
 #ifndef SAVE_RED_TRIGGER_FULL_FRAME_ONCE
-#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 0 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
+#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 1 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
 #endif
 
 #ifndef RED_TRIGGER_FULL_FRAME_SAVE_PATH
@@ -551,16 +554,16 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 120         // 红块最小 R 通道阈值：基础 RGB 三通道独立判断的 R 下限
+#define RED_PURE_R_MIN 110         // 红块最小 R 通道阈值：放宽暗处和反光边缘的红色保留范围
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 80          // 红块最大 G 通道阈值：基础 RGB 三通道独立判断的 G 上限
+#define RED_PURE_G_MAX 90          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 80          // 红块最大 B 通道阈值：基础 RGB 三通道独立判断的 B 上限
+#define RED_PURE_B_MAX 90          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
 #endif
 #ifndef RED_DETECT_EVERY_N
-#define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，优先保证绕行触发时机，不再为省算力牺牲反应速度
+#define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，值越大越省 CPU 但触发越慢
 #endif
 
 // 轻量级预处理开关，保持 10ms 周期预算
@@ -575,7 +578,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX   1 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -598,7 +601,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef ASSISTANT_TX_COLOR_ENABLE
-#define ASSISTANT_TX_COLOR_ENABLE 0      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
+#define ASSISTANT_TX_COLOR_ENABLE 1      // 图传模式开关：0=160x120 缩放彩图+彩色边线，1=320x240 原彩图+红色识别框
 #endif
 
 #ifndef RED_TRIGGER_BEEP_HOLD_FRAMES
@@ -1175,7 +1178,7 @@ void motor_control_callback()
     esc_pwm_2.set_duty(fuya_dutyR1);
     // 当前 2ms 内环控制周期读取一次 IMU Z 轴角速度原始值：
     // 这里只保留“这一拍正在转多快”，供角速度环直接闭环，不再回到方向外环里做旧式阻尼。
-     g_gyro_z_snapshot = g_imu_ready ? (float)imu_dev.get_gyro_z() : 0.0f;
+    g_gyro_z_snapshot = g_imu_ready ? (float)imu_dev.get_gyro_z() : 0.0f;
 
     // duty_max 延迟校验标志：确保百分比分母已正确读取
     static bool pwm_info_checked = false;
@@ -1545,7 +1548,9 @@ static void update_segmented_direction_pid_blend()
 
 static float apply_round_min_error(float lateral_error_px); // 圆环2误差修正：超过后半段里程后直接按圆环方向给最小误差下限
 static bool is_round_state2_min_error_ready(); // 圆环2最小误差里程窗口判断：圆环2且超过状态3进入最小里程后生效
+static float apply_raoxing_min_error(float lateral_error_px); // 分类绕行误差修正：任务开始后的保持里程内按当前任务方向给最小误差下限
 static float apply_podao_error_limit(float raw_error_px); // 坡道误差限幅：只在坡道状态下限制方向外环输入误差
+static float apply_tracking_error_constraints(float lateral_error_px); // 误差统一出口：圆环、分类绕行和坡道按优先级依次处理
 static void print_round2_error_debug(float final_error_px, const char* source_tag); // 圆环2误差调试打印：输出圆环方向、控制侧、里程和最终误差
 
 void PIDController::get_error(void)
@@ -1555,14 +1560,14 @@ void PIDController::get_error(void)
     {
         if(is_round_state2_min_error_ready())
         {
-            error = apply_podao_error_limit(apply_round_min_error(0.0f)); // 坡道状态下最终误差限幅到 ±g_podao_error_limit_px
+            error = apply_tracking_error_constraints(0.0f); // 无有效中线时仍走统一误差链，圆环/分类绕行可使用最小误差兜底
             error_last = error;
             g_error_snapshot = error;
             duty = 0;
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = 0.0f;              // 无有效中线且没有圆环里程兜底时，方向误差回到 0
+        error = apply_tracking_error_constraints(0.0f); // 无有效中线时分类绕行保持阶段仍保留最小误差，其他状态回到 0
         error_last = error;        // 同步本帧最终误差，避免 D 项拿到旧方向
         g_error_snapshot = error;  // 控制线程读取的误差快照同步更新
         duty = 0;                  // 无有效中线时不输出额外转向差速
@@ -1575,21 +1580,21 @@ void PIDController::get_error(void)
     {
         if(is_round_state2_min_error_ready())
         {
-            error = apply_podao_error_limit(apply_round_min_error(0.0f)); // 坡道状态下最终误差限幅到 ±g_podao_error_limit_px
+            error = apply_tracking_error_constraints(0.0f); // 预瞄点缺失时仍走统一误差链，圆环/分类绕行可使用最小误差兜底
             error_last = error;
             g_error_snapshot = error;
             duty = 0;
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = 0.0f;              // 预瞄点取不到且没有圆环里程兜底时，方向误差回到 0
+        error = apply_tracking_error_constraints(0.0f); // 预瞄点取不到时分类绕行保持阶段仍保留最小误差，其他状态回到 0
         error_last = error;        // 同步本帧最终误差，防止恢复取点时 D 项方向跳变
         g_error_snapshot = error;  // 控制线程误差快照同步更新
         duty = 0;
         return;
     }
     const float lateral_error_px = (float)preview_x - (LCDW / 2.0f); // 车身横向偏差距离（单位：像素）：向右为正，直接作为方向环误差输入
-    error = apply_podao_error_limit(apply_round_min_error(lateral_error_px)); // 圆环2先套最小误差，坡道状态最后限幅
+    error = apply_tracking_error_constraints(lateral_error_px); // 圆环2先保证出环，分类绕行保持阶段再给最小误差，坡道状态最后限幅
     error_last = error;                                               // 记录本帧误差：保留给后续图像侧判据或调试复用
     g_error_snapshot = error;                                         // 仅在整帧图像处理完成后更新一次快照，保证控制线程读取稳定
     print_round2_error_debug(error, "正常取点");
@@ -3053,6 +3058,47 @@ int shizi = 0, len_shizi = 0;
 int yanshi = 0;
 int juli = 0;
 
+float kRaoxingReadyMinErrorLeftPx = 25.0;  // 左绕最小误差幅值（单位：像素）：实际误差符号由左绕方向固定为负
+float kRaoxingReadyMinErrorRightPx = 25.0; // 右绕最小误差幅值（单位：像素）：实际误差符号由右绕方向固定为正
+
+static bool is_class_raoxing_min_error_ready()
+{
+    if(g_task_mode != TASK_MODE_LEFT && g_task_mode != TASK_MODE_RIGHT)
+    {
+        return false; // 只在当前分类绕行任务内生效，任务结束或被高优先级元素取消后立即释放
+    }
+
+    if(g_class_raoxing_min_error_distance <= 0)
+    {
+        return false; // 保持里程设为 0 或负数时关闭最小误差，便于现场快速回退
+    }
+    return (g_task_progress < g_class_raoxing_min_error_distance); // 分类结果置入绕行任务后立即生效，到达保持里程后恢复图像误差
+}
+
+static float apply_raoxing_min_error(float lateral_error_px)
+{
+    if(!is_class_raoxing_min_error_ready())
+    {
+        return lateral_error_px; // 非当前分类绕行保持阶段不改误差，避免影响普通巡线和其他元素
+    }
+
+    const bool left_raoxing = (g_task_mode == TASK_MODE_LEFT);
+    const float minimum_error_magnitude =
+        left_raoxing ? std::fabs(kRaoxingReadyMinErrorLeftPx) : std::fabs(kRaoxingReadyMinErrorRightPx);
+    if(minimum_error_magnitude <= 0.0f)
+    {
+        return lateral_error_px; // 参数设为 0 时显式关闭分类绕行最小误差
+    }
+
+    const float minimum_error_px = left_raoxing ? -minimum_error_magnitude : minimum_error_magnitude;
+    if(lateral_error_px * minimum_error_px < 0.0f ||
+       std::fabs(lateral_error_px) < minimum_error_magnitude)
+    {
+        return minimum_error_px; // 方向反向或幅值不足时，恢复当前分类绕行方向的最小误差
+    }
+
+    return lateral_error_px; // 误差方向正确且幅值已经足够时不再放大，避免后半段持续过度内切
+}
 static bool is_round_state2_min_error_ready()
 {
     return (yuanhuan == 2 && juli > g_round_state3_entry_distance_min); // 圆环2最小误差只看后半段里程门槛，超过后直接启用误差下限
@@ -3100,6 +3146,13 @@ static float apply_podao_error_limit(float raw_error_px)
         return -g_podao_error_limit_px; // 坡道左偏误差下限（单位：像素）：与正方向对称，保持坡道转向量可控
     }
     return raw_error_px;
+}
+
+static float apply_tracking_error_constraints(float lateral_error_px)
+{
+    const float round_corrected_error = apply_round_min_error(lateral_error_px); // 圆环出环方向先于分类绕行任务参与误差计算
+    const float raoxing_corrected_error = apply_raoxing_min_error(round_corrected_error); // 分类绕行接管圆环时以当前任务方向为准
+    return apply_podao_error_limit(raoxing_corrected_error); // 坡道限幅最后执行，保证最终送入方向环的误差受保护
 }
 
 static void print_round2_error_debug(float final_error_px, const char* source_tag)
@@ -4137,29 +4190,28 @@ void xunxian_celue()
             class_len_shizi_backup = len_shizi;           // 冻结十字里程，避免绕行期间直接累计到兜底退出
             class_element_state_saved = 1;
         }
-        g_task_progress += get_encoder_step_abs_sum(); // 分类任务执行里程统一按左右编码器绝对值累计：避免转向时符号抵消让任务迟迟不结束
+        const bool class_edge_raoxing =
+            (g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT); // 左/右分类任务直接沿对应单边线绕行，不再使用陀螺仪角度状态机
+        g_task_progress += get_encoder_step_abs_sum(); // 分类任务里程累计：左/右单边线绕行和直行都用里程结束
 
-        if(g_task_mode == TASK_MODE_LEFT)
+        if(class_edge_raoxing)
         {
             if(!class_task_yumao_saved)
             {
-                class_task_yumao_backup = yumao;       // 首次进入分类左绕时记录正常预瞄层：结束时恢复到进入前的主流程设置
+                class_task_yumao_backup = yumao;       // 首次进入分类单边线绕行时记录正常预瞄层：结束时恢复到进入前的主流程设置
                 class_task_yumao_saved = 1;
             }
-            yumao = 13;                           // 分类左绕时把预瞄层收近到和路障一致：让识别绕行直接复用路障那套近预瞄控制手感
-            xunxian_dir = -1;                     // 分类左绕锁定左侧控制方向：避免普通巡线侧覆盖任务绕行方向
-            g_preview_source_mode = PREVIEW_SOURCE_LEFT_EDGE; // 分类左绕恢复沿左边线取预瞄点：控制误差跟随绕行侧边线
-        }
-        else if(g_task_mode == TASK_MODE_RIGHT)
-        {
-            if(!class_task_yumao_saved)
+            yumao = 8; // 分类沿边线绕行全程使用更近预瞄，减少目标绕行滞后
+            if(g_task_mode == TASK_MODE_LEFT)
             {
-                class_task_yumao_backup = yumao;       // 首次进入分类右绕时记录正常预瞄层：结束时和路障一样显式恢复，而不是只等下一帧默认覆盖
-                class_task_yumao_saved = 1;
+                xunxian_dir = -1; // 武器类左绕：分类任务期间强制左侧控制，不让普通巡线侧选择覆盖
+                g_preview_source_mode = PREVIEW_SOURCE_LEFT_EDGE; // 左绕全程取左边线预瞄点，断开普通中线误差
             }
-            yumao = 13;                           // 分类右绕时把预瞄层收近到和路障一致：与左绕保持对称，只改预瞄距离不改现有结构
-            xunxian_dir = 1;                      // 分类右绕锁定右侧控制方向：避免普通巡线侧覆盖任务绕行方向
-            g_preview_source_mode = PREVIEW_SOURCE_RIGHT_EDGE; // 分类右绕恢复沿右边线取预瞄点：控制误差跟随绕行侧边线
+            else
+            {
+                xunxian_dir = 1; // 补给类右绕：分类任务期间强制右侧控制，不让普通巡线侧选择覆盖
+                g_preview_source_mode = PREVIEW_SOURCE_RIGHT_EDGE; // 右绕全程取右边线预瞄点，断开普通中线误差
+            }
         }
         else
         {
@@ -4167,12 +4219,13 @@ void xunxian_celue()
         }
 
         const int class_task_end_distance =
-            (g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT)
+            class_edge_raoxing
                 ? (g_class_fixed_turn_out_distance + g_class_fixed_turn_back_distance)
-                : CLASS_TASK_HOLD_TICKS; // 左/右沿边线绕行仍复用原两段里程总和作为保持距离，直行沿用原最短持续里程
+                : CLASS_TASK_HOLD_TICKS; // 左/右单边线绕行沿用原两段距离总和，分类直行沿用原最短持续里程
 
         // 到达执行里程后结束本轮分类任务，等待下一次有效推理结果
-        if(g_task_progress >= class_task_end_distance || chujie == 1)
+        if(g_task_progress >= class_task_end_distance ||
+           chujie == 1)
         {
             const bool class_raoxing_finished =
                 (g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT); // 只在分类左/右绕行结束后启动路障判定冷却，分类直行不算绕行
@@ -5077,37 +5130,6 @@ static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge
            is_pure_red_pixel_bgr(black_row_2[edge_x]); // 两个黑点任意一个为纯红就算有效红块边界，减少边缘错位导致的漏检
 }
 
-static int find_red_upper_edge_y_in_column(const cv::Mat& src_bgr, int edge_x, int red_start_y)
-{
-    if(src_bgr.empty())
-    {
-        return -1;
-    }
-    if(edge_x < 0 || edge_x >= src_bgr.cols)
-    {
-        return -1;
-    }
-
-    const int start_y = clip(red_start_y, 0, src_bgr.rows - 1);
-    bool seen_red = false;
-    int top_red_y = -1;
-    for(int y = start_y; y >= 0; --y)
-    {
-        if(is_pure_red_pixel_bgr(src_bgr.at<cv::Vec3b>(y, edge_x)))
-        {
-            seen_red = true;
-            top_red_y = y;
-            continue;
-        }
-        if(seen_red)
-        {
-            return top_red_y; // 从下往上找到红色转非红色前的最后一个红点：作为该列红块上沿
-        }
-    }
-
-    return seen_red ? top_red_y : -1;
-}
-
 static int get_red_edge_connected_side(int edge_x, int edge_y);
 
 static bool is_red_edge_connected_to_track_edge(int edge_x, int edge_y)
@@ -5186,398 +5208,207 @@ static int get_track_width_at_y_from_raw_edges(int y)
 
 static constexpr float kRedRoiAngleScale = 1.5f;        // 分类 ROI 角度放大：只在红块上沿斜率足够明显时增强斜放目标的贴合度
 static constexpr float kRedRoiAngleScaleMinDeg = 10.0f; // 小于该角度不放大，避免近水平目标被噪声带歪
-static constexpr int kRedConnectedMinArea = 20;          // 分类 ROI 连通块最小面积：过滤红色噪点
-static constexpr int kRedConnectedMinW = 5;              // 分类 ROI 连通块最小宽度：过滤细碎红线
-static constexpr int kRedConnectedMinH = 2;              // 分类 ROI 连通块最小高度：过滤单行噪声
-static constexpr int kRedConnectedHsvLowMax = 12;        // 减速后分类 ROI 使用 HSV 红色下半区上限：解决反光导致 RGB G/B 偏高漏判
-static constexpr int kRedConnectedHsvHighMin = 170;      // 减速后分类 ROI 使用 HSV 红色上半区下限
-static constexpr int kRedConnectedHsvSMin = 70;          // HSV 最小饱和度：过滤白色反光
-static constexpr int kRedConnectedHsvVMin = 50;          // HSV 最小亮度：过滤暗噪点
-static constexpr int kRedBottomBandMaxRise = 5;          // 每列只允许从红块底部向上连续爬 5 行，避免目标图案红色把 ROI 上沿拉高
-static constexpr int kRedBottomEnvelopeMaxYJump = 3;     // 底部包络相邻列最大 y 跳变：斜放红块应连续，目标图案红色通常会产生明显断层
+static constexpr int kRedEdgeLineMinPoints = 5;          // 分类 ROI 边沿拟合最少有效列数：过滤细碎红线
+static constexpr int kRedUpperEnvelopeMaxYJump = 4;      // 闭合轮廓抽上边沿时相邻列最大 y 跳变：过滤侧边和噪点断层
+static constexpr int kRedBoundaryTraceMaxPoints = 512;   // 红块八邻域轮廓最大追踪点数：覆盖 160x120 内长方形周长并避免异常死循环
+static constexpr int kRedBoundaryTraceMinPoints = 18;    // 红块八邻域轮廓最少闭合点数：过滤小红噪点和未闭合碎片
+static constexpr int kRedBoundaryMaxComponentAttempts = 3; // 最近红色候选不成有效上沿时最多再试两块，限制异常场景的计算量
 
-static void find_red_binary_edge_trigger_components(const cv::Mat& src_bgr,
-                                                    const cv::Mat* binary_image,
-                                                    const RedEdgeScanConfig& scan_cfg,
-                                                    int slowdown_min_points,
-                                                    int trigger_min_points,
-                                                    RedTriggerComponent* slowdown_best,
-                                                    RedTriggerComponent* trigger_best)
+static bool build_red_trigger_component_from_boundary(const cv::Mat& src_bgr,
+                                                      const RedEdgeScanConfig& scan_cfg,
+                                                      const RedBoundaryScanConfig& red_cfg,
+                                                      const RedBoundaryContour& contour,
+                                                      RedTriggerComponent* trigger_best)
 {
-    const RedTriggerComponent empty = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    if(slowdown_best) *slowdown_best = empty; // 红块提前减速候选清空：本函数单帧重算，防止上一帧残留
-    if(trigger_best) *trigger_best = empty;   // 红块正式触发候选清空：本函数单帧重算，防止上一帧残留
-    if(src_bgr.empty() || src_bgr.cols <= 0 || src_bgr.rows <= 0)
+    if(trigger_best == nullptr || !contour.valid || !contour.closed)
     {
-        return;
+        return false;
     }
 
-    (void)binary_image; // 现在红块底边直接由彩色图红色像素确定，不再依赖二值白黑跳变
-    if(src_bgr.cols <= 2 || src_bgr.rows <= 0)
+    int lower_by_x[CAMERA_FRAME_W] = {0};
+    uint8_t column_seen[CAMERA_FRAME_W] = {0};
+    for(int x = 0; x < CAMERA_FRAME_W; x++)
     {
-        return;
+        lower_by_x[x] = 0;
     }
 
-    const int scan_start_y = clip(scan_cfg.scan_start_y, 0, src_bgr.rows - 1);                      // 扫描起始行（单位：像素行）：从下往上直接找红块底边
-    const int scan_top_y = 0;                                                                       // 红色底边扫描最上边界
-    const int scan_x0 = clip(scan_cfg.scan_x_min, 1, src_bgr.cols - 2);                              // 扫描左列（单位：像素列）
-    const int scan_x1 = clip(scan_cfg.scan_x_max, scan_x0, src_bgr.cols - 2);                        // 扫描右列（单位：像素列）
-    const int scan_y_step = (scan_cfg.scan_y_step > 1) ? scan_cfg.scan_y_step : 1;                   // 纵向扫描步长：默认两行一跳，配置异常时退回逐行
-    const int scan_x_step = (scan_cfg.scan_x_step > 1) ? scan_cfg.scan_x_step : 1;                   // 横向扫描步长：320 原图路径用 2，阈值可沿用 160 口径
-
-    RedBottomEdgePoint red_bottom_points[CAMERA_FRAME_W] = {}; // 每列从下往上遇到的第一个红点：直接作为红块底边候选
-    uint8_t red_connected_to_track[CAMERA_FRAME_W] = {0}; // 对应红色底边点是否贴近赛道边线
-    int red_bottom_count = 0;                    // 红色底边候选点数量（单位：列）：每列最多计 1 个
-
-    for(int x = scan_x0; x <= scan_x1; x += scan_x_step)
+    for(int i = 0; i < contour.point_count; i++)
     {
-        for(int y = scan_start_y; y >= scan_top_y; y -= scan_y_step)
+        const int x = contour.x[i];
+        const int y = contour.y[i];
+        if(x < 0 || x >= src_bgr.cols || x >= CAMERA_FRAME_W || y < 0 || y >= src_bgr.rows)
         {
-            if(!is_pure_red_pixel_bgr(src_bgr.at<cv::Vec3b>(y, x)))
-            {
-                continue;
-            }
+            continue;
+        }
 
-            uint8_t edge_connected = 0;
-            const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
-            const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
-            if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
-            {
-                edge_connected = 1; // 红色点贴近当前边线，说明更像红色路障连接边线，后面整块不触发分类
-            }
-            if(red_bottom_count < CAMERA_FRAME_W)
-            {
-                red_bottom_points[red_bottom_count] = {x, y};
-                red_connected_to_track[red_bottom_count] = edge_connected;
-                red_bottom_count++;
-            }
-            break; // 每一列只取第一个红点作为底边，找到后不再继续向上找
+        const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
+        const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
+        if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
+        {
+            return false;
+        }
+
+        column_seen[x] = 1;
+        if(y > lower_by_x[x]) lower_by_x[x] = y;
+    }
+
+    int column_x[CAMERA_FRAME_W] = {0};
+    int column_lower_y[CAMERA_FRAME_W] = {0};
+    int total_columns = 0;
+    for(int x = 0; x < src_bgr.cols && x < CAMERA_FRAME_W; x++)
+    {
+        if(!column_seen[x])
+        {
+            continue;
+        }
+
+        column_x[total_columns] = x;
+        column_lower_y[total_columns] = lower_by_x[x];
+        total_columns++;
+    }
+
+    const RedColumnEnvelopeRun bottom_run =
+        select_red_lower_envelope_run(column_x,
+                                      column_lower_y,
+                                      total_columns,
+                                      kRedEdgeLineMinPoints,
+                                      kRedUpperEnvelopeMaxYJump);
+    if(!bottom_run.valid)
+    {
+        return false;
+    }
+
+    int local_column_x[CAMERA_FRAME_W] = {0};
+    int local_upper_y[CAMERA_FRAME_W] = {0};
+    int local_lower_y[CAMERA_FRAME_W] = {0};
+    int local_column_count = 0;
+    for(int i = bottom_run.start_idx; i <= bottom_run.end_idx; ++i)
+    {
+        const int x = column_x[i];
+        const int lower_y = column_lower_y[i];
+        int upper_y = lower_y;
+        while(upper_y > 0 && red_boundary_is_rgb_red(src_bgr, x, upper_y - 1, red_cfg))
+        {
+            upper_y--;
+        }
+
+        local_column_x[local_column_count] = x;
+        local_upper_y[local_column_count] = upper_y;
+        local_lower_y[local_column_count] = lower_y;
+        local_column_count++;
+    }
+
+    const RedColumnEnvelopeRun upper_run =
+        select_red_seeded_top_envelope_run(local_column_x,
+                                            local_upper_y,
+                                            local_lower_y,
+                                            local_column_count,
+                                            kRedEdgeLineMinPoints,
+                                            kRedUpperEnvelopeMaxYJump);
+    if(!upper_run.valid)
+    {
+        return false;
+    }
+
+    const RedEdgeLineFit upper_fit =
+        fit_red_edge_line_from_points(local_column_x,
+                                      local_upper_y,
+                                      upper_run.start_idx,
+                                      upper_run.end_idx,
+                                      kRedEdgeLineMinPoints,
+                                      src_bgr.rows);
+    if(!upper_fit.valid || upper_fit.last_x <= upper_fit.first_x)
+    {
+        return false;
+    }
+
+    int lower_max_y = 0;
+    for(int i = upper_run.start_idx; i <= upper_run.end_idx; i++)
+    {
+        if(local_lower_y[i] > lower_max_y)
+        {
+            lower_max_y = local_lower_y[i];
         }
     }
 
-    if(red_bottom_count <= 0)
-    {
-        return;
-    }
-    const RedBottomEdgeGroup bottom_group = select_red_bottom_edge_group(red_bottom_points, red_bottom_count, scan_x_step);
-    if(!bottom_group.valid)
-    {
-        return;
-    }
-
-    bool red_connected_to_track_edge = false;      // 当前候选红色块是否连接边线：一旦贴边，整块按路障特征排除
-    for(int i = bottom_group.start_idx; i <= bottom_group.end_idx; i++)
-    {
-        if(red_connected_to_track[i])
-        {
-            red_connected_to_track_edge = true;
-            break;
-        }
-    }
-    if(red_connected_to_track_edge)
-    {
-        return; // 红色候选块连接当前边线：通常是红色路障，不生成 ROI、不减速、不触发 NCNN 分类
-    }
-
-    int valid_count = 0;                         // 选中红色底边列数（单位：列）：横向不要求连续，作为减速/触发阈值
-    int first_x = red_bottom_points[bottom_group.start_idx].x; // 红色底边左端 x
-    int last_x = red_bottom_points[bottom_group.end_idx].x;    // 红色底边右端 x
-    int first_y = red_bottom_points[bottom_group.start_idx].y; // 红色底边左端 y，后续会用上沿 y 覆盖
-    int last_y = red_bottom_points[bottom_group.end_idx].y;    // 红色底边右端 y，后续会用上沿 y 覆盖
-    const int middle_idx = bottom_group.start_idx + (bottom_group.point_count / 2);
-    const int middle_x = red_bottom_points[middle_idx].x;      // 红色底边中间列 x
-    const int middle_y = red_bottom_points[middle_idx].y;      // 红色底边中间列 y
-    int min_y = src_bgr.rows - 1;                 // 选中红色底边/上沿点最上方 y（单位：像素行）
-    int max_y = 0;                                // 选中红色底边/上沿点最下方 y（单位：像素行）
-    int sum_x = 0;                                // 选中红色底边 x 坐标累加值（单位：像素列）
-    int sum_y = 0;                                // 选中红色底边 y 坐标累加值（单位：像素行）
-    for(int i = bottom_group.start_idx; i <= bottom_group.end_idx; i++)
-    {
-        const int y = red_bottom_points[i].y;
-        if(y < min_y) min_y = y;
-        if(y > max_y) max_y = y;
-        sum_x += red_bottom_points[i].x;
-        sum_y += y;
-        valid_count++;
-    }
-
-    const int lower_first_y = first_y; // 保存原始红色底边点：后续 first_y 会被上爬结果改成红块上沿
-    const int lower_last_y = last_y;   // 保存原始红色底边点：用于彩图传画蓝色红块下沿线
-    const int upper_first_y = find_red_upper_edge_y_in_column(src_bgr, first_x, first_y);
-    const int upper_middle_y = find_red_upper_edge_y_in_column(src_bgr, middle_x, middle_y);
-    const int upper_last_y = find_red_upper_edge_y_in_column(src_bgr, last_x, last_y);
-    if(upper_first_y < 0 || upper_last_y < 0)
-    {
-        return; // 左右两列找不到红色转非红色上沿时，不生成 ROI，避免继续用红块下沿误裁
-    }
-
-    first_y = upper_first_y;
-    last_y = upper_last_y;
-    min_y = first_y < last_y ? first_y : last_y;
-    max_y = first_y > last_y ? first_y : last_y;
-    if(upper_middle_y >= 0)
-    {
-        if(upper_middle_y < min_y) min_y = upper_middle_y;
-        if(upper_middle_y > max_y) max_y = upper_middle_y;
-    }
-
-    const int center_x = (first_x >= 0 && last_x >= first_x) ? ((first_x + last_x) / 2) : (sum_x / valid_count); // ROI 横向中心：优先用左右有效点范围，缺省时用均值
-    const int center_y = (valid_count > 0) ? (sum_y / valid_count) : ((min_y + max_y) / 2);                      // 候选纵向中心：当前只用于调试/后续扩展
-    RedTriggerComponent candidate = {
+    *trigger_best = {
         true,
-        first_x,
-        min_y,
-        last_x,
-        max_y,
-        first_y,
-        last_y,
-        lower_first_y,
-        lower_last_y,
-        valid_count,
-        center_x,
-        center_y
+        upper_fit.first_x,
+        upper_fit.min_y,
+        upper_fit.last_x,
+        lower_max_y,
+        upper_fit.first_y,
+        upper_fit.last_y,
+        local_lower_y[upper_run.start_idx],
+        local_lower_y[upper_run.end_idx],
+        upper_fit.point_count,
+        upper_fit.center_x,
+        upper_fit.center_y
     };
-
-    const int safe_slowdown_points = (slowdown_min_points > 0) ? slowdown_min_points : 1; // 减速触发最少有效列数：避免配置为 0 后任意噪点都触发
-    const int safe_trigger_points = (trigger_min_points > 0) ? trigger_min_points : 1;    // 推理触发最少有效列数：避免配置为 0 后任意噪点都触发
-    if(slowdown_best && valid_count >= safe_slowdown_points && max_y >= scan_cfg.slowdown_y_min)
-    {
-        *slowdown_best = candidate; // 有效列数达标且纵坐标足够靠下：只压速度，不直接触发推理
-    }
-    if(trigger_best && valid_count >= safe_trigger_points && max_y >= scan_cfg.trigger_y_min)
-    {
-        *trigger_best = candidate; // 有效列数达标且纵坐标足够靠下：后续复用现有 ROI/推理节奏
-    }
+    return true;
 }
 
-static bool find_red_connected_roi_trigger_component(const cv::Mat& src_bgr,
-                                                     const RedEdgeScanConfig& scan_cfg,
-                                                     bool use_hsv_red,
-                                                     RedTriggerComponent* trigger_best)
+static bool find_red_boundary_trigger_component(const cv::Mat& src_bgr,
+                                                const RedEdgeScanConfig& scan_cfg,
+                                                RedTriggerComponent* trigger_best)
 {
     const RedTriggerComponent empty = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-    if(trigger_best) *trigger_best = empty;
+    if(trigger_best)
+    {
+        *trigger_best = empty;
+    }
     if(trigger_best == nullptr || src_bgr.empty() || src_bgr.cols <= 2 || src_bgr.rows <= 2)
     {
         return false;
     }
 
-    const int scan_start_y = clip(scan_cfg.scan_start_y, 0, src_bgr.rows - 1);
-    const int scan_x0 = clip(scan_cfg.scan_x_min, 1, src_bgr.cols - 2);
-    const int scan_x1 = clip(scan_cfg.scan_x_max, scan_x0, src_bgr.cols - 2);
-    cv::Mat red_mask = cv::Mat::zeros(src_bgr.rows, src_bgr.cols, CV_8UC1);
-    for(int y = 0; y <= scan_start_y; y++)
+    const RedBoundaryScanConfig boundary_scan = {
+        clip(scan_cfg.scan_x_min, 0, src_bgr.cols - 1),
+        clip(scan_cfg.scan_x_max, 0, src_bgr.cols - 1),
+        clip(scan_cfg.scan_start_y, 0, src_bgr.rows - 1),
+        0,
+        RED_PURE_R_MIN,
+        RED_PURE_G_MAX,
+        RED_PURE_B_MAX,
+        kRedBoundaryTraceMaxPoints,
+        kRedBoundaryTraceMinPoints
+    };
+    static cv::Mat skipped_boundary;
+    if(skipped_boundary.rows != src_bgr.rows || skipped_boundary.cols != src_bgr.cols || skipped_boundary.type() != CV_8UC1)
     {
-        const cv::Vec3b* src_row = src_bgr.ptr<cv::Vec3b>(y);
-        uint8_t* mask_row = red_mask.ptr<uint8_t>(y);
-        for(int x = scan_x0; x <= scan_x1; x++)
-        {
-            const cv::Vec3b& pixel = src_row[x];
-            const bool red_pixel = use_hsv_red ?
-                is_red_pixel_hsv_bgr(pixel[0],
-                                     pixel[1],
-                                     pixel[2],
-                                     kRedConnectedHsvLowMax,
-                                     kRedConnectedHsvHighMin,
-                                     kRedConnectedHsvSMin,
-                                     kRedConnectedHsvVMin) :
-                is_pure_red_pixel_bgr(pixel);
-            if(red_pixel)
-            {
-                mask_row[x] = 255;
-            }
-        }
+        skipped_boundary = cv::Mat::zeros(src_bgr.rows, src_bgr.cols, CV_8UC1);
+    }
+    else
+    {
+        skipped_boundary.setTo(0);
     }
 
-    const cv::Mat close_kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
-    const cv::Mat open_kernel = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(2, 2));
-    cv::morphologyEx(red_mask, red_mask, cv::MORPH_CLOSE, close_kernel, cv::Point(-1, -1), 1);
-    cv::morphologyEx(red_mask, red_mask, cv::MORPH_OPEN, open_kernel, cv::Point(-1, -1), 1);
-
-    cv::Mat labels;
-    cv::Mat stats;
-    cv::Mat centroids;
-    const int component_count = cv::connectedComponentsWithStats(red_mask, labels, stats, centroids, 8, CV_32S);
-    if(component_count <= 1)
+    for(int attempt = 0; attempt < kRedBoundaryMaxComponentAttempts; ++attempt)
     {
-        return false;
-    }
-
-    float best_score = -1000000.0f;
-    RedTriggerComponent best = empty;
-    for(int label = 1; label < component_count; label++)
-    {
-        const int box_x = stats.at<int>(label, cv::CC_STAT_LEFT);
-        const int box_y = stats.at<int>(label, cv::CC_STAT_TOP);
-        const int box_w = stats.at<int>(label, cv::CC_STAT_WIDTH);
-        const int box_h = stats.at<int>(label, cv::CC_STAT_HEIGHT);
-        const int pixel_area = stats.at<int>(label, cv::CC_STAT_AREA);
-        if(pixel_area < kRedConnectedMinArea || box_w < kRedConnectedMinW || box_h < kRedConnectedMinH)
+        RedBoundaryContour contour = {};
+        if(!find_first_red_component_boundary_bgr(src_bgr, boundary_scan, &contour, &skipped_boundary))
         {
-            continue;
-        }
-        const int box_bottom_y = box_y + box_h - 1;
-        if(box_bottom_y < scan_cfg.trigger_y_min)
-        {
-            continue; // 连通块还太远时只允许旧链提前减速，不裁分类 ROI
+            break;
         }
 
-        bool connected_to_track = false;
-        int column_x[CAMERA_FRAME_W] = {0};
-        int column_lower_y[CAMERA_FRAME_W] = {0};
-        int total_columns = 0;
-
-        for(int x = box_x; x < box_x + box_w; x++)
+        for(int i = 0; i < contour.point_count; ++i)
         {
-            int col_lower_y = -1;
-            for(int y = box_y; y < box_y + box_h; y++)
+            const int x = contour.x[i];
+            const int y = contour.y[i];
+            if(x >= 0 && x < skipped_boundary.cols && y >= 0 && y < skipped_boundary.rows)
             {
-                if(labels.at<int>(y, x) != label)
-                {
-                    continue;
-                }
-                const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
-                const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
-                if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
-                {
-                    connected_to_track = true;
-                    break;
-                }
-                if(col_lower_y < 0 || y > col_lower_y)
-                {
-                    col_lower_y = y;
-                }
-            }
-            if(connected_to_track)
-            {
-                break;
-            }
-            if(col_lower_y < 0)
-            {
-                continue;
-            }
-            if(total_columns < CAMERA_FRAME_W)
-            {
-                column_x[total_columns] = x;
-                column_lower_y[total_columns] = col_lower_y;
-                total_columns++;
+                skipped_boundary.at<uint8_t>(y, x) = 1;
             }
         }
 
-        const RedColumnEnvelopeRun bottom_run =
-            select_red_lower_envelope_run(column_x,
-                                          column_lower_y,
-                                          total_columns,
-                                          kRedConnectedMinW,
-                                          kRedBottomEnvelopeMaxYJump);
-        if(connected_to_track || !bottom_run.valid)
+        RedTriggerComponent candidate = empty;
+        if(build_red_trigger_component_from_boundary(src_bgr, scan_cfg, boundary_scan, contour, &candidate))
         {
-            continue;
-        }
-
-        int first_x = -1;
-        int last_x = -1;
-        int first_upper_y = -1;
-        int last_upper_y = -1;
-        int first_lower_y = -1;
-        int last_lower_y = -1;
-        int column_count = 0;
-        int min_upper_y = src_bgr.rows - 1;
-        int max_upper_y = 0;
-        int sum_lower_y = 0;
-        double sum_x = 0.0;
-        double sum_y = 0.0;
-        double sum_x2 = 0.0;
-        double sum_xy = 0.0;
-
-        for(int i = bottom_run.start_idx; i <= bottom_run.end_idx; i++)
-        {
-            const int x = column_x[i];
-            const int col_lower_y = column_lower_y[i];
-            int col_upper_y = col_lower_y;
-            const int bottom_band_top_limit = (col_lower_y - kRedBottomBandMaxRise > box_y) ?
-                                              (col_lower_y - kRedBottomBandMaxRise) :
-                                              box_y;
-            for(int y = col_lower_y - 1; y >= bottom_band_top_limit; y--)
-            {
-                if(labels.at<int>(y, x) != label)
-                {
-                    break; // 只取底部红条的连续上沿，避免目标内部红色把上沿拉到识别目标上
-                }
-                col_upper_y = y;
-            }
-
-            if(first_x < 0)
-            {
-                first_x = x;
-                first_upper_y = col_upper_y;
-                first_lower_y = col_lower_y;
-            }
-            last_x = x;
-            last_upper_y = col_upper_y;
-            last_lower_y = col_lower_y;
-            if(col_upper_y < min_upper_y) min_upper_y = col_upper_y;
-            if(col_upper_y > max_upper_y) max_upper_y = col_upper_y;
-            sum_x += x;
-            sum_y += col_upper_y;
-            sum_x2 += (double)x * (double)x;
-            sum_xy += (double)x * (double)col_upper_y;
-            sum_lower_y += col_lower_y;
-            column_count++;
-        }
-
-        if(column_count < kRedConnectedMinW || first_x < 0 || last_x <= first_x)
-        {
-            continue;
-        }
-
-        const double denom = (double)column_count * sum_x2 - sum_x * sum_x;
-        double slope = 0.0;
-        double intercept = sum_y / (double)column_count;
-        if(std::fabs(denom) > 0.0001)
-        {
-            slope = ((double)column_count * sum_xy - sum_x * sum_y) / denom;
-            intercept = (sum_y - slope * sum_x) / (double)column_count;
-        }
-        first_upper_y = clip((int)(slope * (double)first_x + intercept + 0.5), 0, src_bgr.rows - 1);
-        last_upper_y = clip((int)(slope * (double)last_x + intercept + 0.5), 0, src_bgr.rows - 1);
-        min_upper_y = first_upper_y < last_upper_y ? first_upper_y : last_upper_y;
-        max_upper_y = first_upper_y > last_upper_y ? first_upper_y : last_upper_y;
-
-        const int center_x = (first_x + last_x) / 2;
-        const int center_y = (int)(sum_y / (double)column_count + 0.5);
-        RedTriggerComponent candidate = {
-            true,
-            first_x,
-            min_upper_y,
-            last_x,
-            max_upper_y,
-            first_upper_y,
-            last_upper_y,
-            first_lower_y,
-            last_lower_y,
-            column_count,
-            center_x,
-            center_y
-        };
-
-        const float center_score = (float)std::abs(center_x - (src_bgr.cols / 2));
-        const float lower_y_score = (column_count > 0) ? ((float)sum_lower_y / (float)column_count) : (float)box_bottom_y;
-        const float score = (float)column_count * 8.0f + lower_y_score * 2.0f +
-                            (float)(last_x - first_x + 1) - center_score * 1.5f;
-        if(score > best_score)
-        {
-            best_score = score;
-            best = candidate;
+            *trigger_best = candidate;
+            return true;
         }
     }
-
-    if(!best.valid)
-    {
-        return false;
-    }
-    *trigger_best = best;
-    return true;
+    return false;
 }
 
 static int find_luzhang_red_connected_dir()
@@ -5870,16 +5701,26 @@ static void update_red_roi_cache_and_preview()
         return;
     }
 
-    RedTriggerComponent slowdown_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // 红块提前减速候选：继续沿用旧扫描链，只负责减速
-    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：由连通块上沿拟合生成；减速触发后改用 HSV 抗反光
+    RedTriggerComponent slowdown_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}; // 红块提前减速候选：由 RGB 红色连通块闭合边界直接提供
+    RedTriggerComponent trigger_comp = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};  // 分类触发候选：与减速共用同一红色连通块，避免白底亮度影响两条链路
+    RedTriggerComponent red_component = {false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const RedEdgeScanConfig scan_160 = make_red_edge_scan_config_160();
-    find_red_binary_edge_trigger_components(frame2, nullptr, scan_160, RED_EDGE_SLOWDOWN_MIN_POINTS, RED_EDGE_TRIGGER_MIN_POINTS, &slowdown_comp, nullptr);
-    const bool use_hsv_for_connected_roi = (g_red_slowdown_enable != 0) &&
-                                           (slowdown_comp.valid || g_red_slowdown_active);
-    find_red_connected_roi_trigger_component(frame2, scan_160, use_hsv_for_connected_roi, &trigger_comp);
+    find_red_boundary_trigger_component(frame2, scan_160, &red_component);
+    if(red_component.valid &&
+       red_component.area >= RED_EDGE_SLOWDOWN_MIN_POINTS &&
+       red_component.maxy >= RED_EDGE_SLOWDOWN_Y_MIN)
+    {
+        slowdown_comp = red_component;
+    }
+    if(red_component.valid &&
+       red_component.area >= RED_EDGE_TRIGGER_MIN_POINTS &&
+       red_component.maxy >= RED_EDGE_TRIGGER_Y_MIN)
+    {
+        trigger_comp = red_component;
+    }
     if(!g_red_slowdown_enable)
     {
-        slowdown_comp.valid = false;     // 关闭红块提前减速时只屏蔽减速候选，不影响 trigger_comp 后续触发 ROI、推理和分类绕行
+        slowdown_comp.valid = false;     // 关闭红块提前减速时只屏蔽减速，分类仍可使用同一红色连通块生成 ROI
         g_red_slowdown_active = 0;       // 确保速度决策不会继续沿用上一次减速状态
         g_red_slowdown_hold_distance = 0; // 关闭减速时清空保持里程，后续重新打开从 0 开始
         red_slowdown_timeout_lock = false; // 关闭减速时释放超时锁，避免重新打开后被旧锁挡住

@@ -1,0 +1,42 @@
+{
+  "best_val_acc": 0.9210526315789473,
+  "best_epoch": 1,
+  "target_acc": 0.9,
+  "reached_target_acc": true,
+  "test_acc": 0.9516129032258065,
+  "test_loss": 0.1382290062404448,
+  "torch_cpu_1thread_ms": 1.3428717520000646,
+  "num_params": 4323,
+  "classes": [
+    "supply",
+    "vehicle",
+    "weapon"
+  ],
+  "img_size": 48,
+  "width_mult": 0.6,
+  "random_erasing_p": 0.0,
+  "class_weight_mode": "sqrt_inv",
+  "train_class_counts": [
+    1824,
+    1924,
+    1200
+  ],
+  "class_weights": [
+    0.9355853796005249,
+    0.9109474420547485,
+    1.153467059135437
+  ],
+  "mean": [
+    0.485,
+    0.456,
+    0.406
+  ],
+  "std": [
+    0.229,
+    0.224,
+    0.225
+  ],
+  "channel_order": "rgb",
+  "labels_path": "models_drawnbox_48_group_split_aug1_resume/labels.txt",
+  "onnx_path": "models_drawnbox_48_group_split_aug1_resume/model.onnx"
+}
