@@ -25,6 +25,7 @@ volatile uint8_t g_imu_ready = 0;               // IMU 就绪标志：1 表示�
 volatile float g_gyro_z_snapshot = 0.0f;        // 当前 2ms 内环采样到的 Z 轴角速度原始值：仅由内环控制回调写入，供角速度环直接读取
 volatile float g_yaw_rate_target_snapshot = 0.0f; // 当前 8ms 方向外环产出的目标角速度：单位为 IMU Z 轴原始角速度口径，仅供 2ms 角速度环读取
 volatile float g_yaw_rate_target_raw_snapshot = 0.0f; // 当前 8ms 方向外环限幅后的原始目标角速度：供示波器对比目标链路
+int shibie[5][3] = {0};
 extern volatile float g_error_snapshot;         // 纯跟踪误差快照前置声明：串口示波器打开后电机回调里的波形发送会先用到它
 volatile uint8_t g_flag_weapon = 0;             // 三大类标志位-武器类（one-hot）
 volatile uint8_t g_flag_supply = 0;             // 三大类标志位-补给类（one-hot）
@@ -46,7 +47,7 @@ volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里�
 // 红块误减速时增大 RED_EDGE_SLOWDOWN_MIN_POINTS / RED_EDGE_TRIGGER_MIN_POINTS；来不及减速时先降低有效列数阈值，再减小 g_red_slowdown_speed_scale。
 static constexpr float kRoundState2ReadyMinErrorLeftPx = 13.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
 static constexpr float kRoundState2ReadyMinErrorRightPx = -13.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
-float g_red_slowdown_speed_scale = 0.3f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
+float g_red_slowdown_speed_scale = 0.4f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
 int g_red_slowdown_hold_distance_max = 8200;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
 cv::Mat g_red_roi64_cache;                      // 48x48 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
 int g_red_roi_box_x = 0;                        // 红块 ROI 框选左上角 x（基于 320x240 原图坐标系）：仅用于彩图传调试显示
@@ -163,10 +164,12 @@ void update_big_class_flags(int big_class, float confidence)
     {
         return;
     }
-
+    uint8 shibie_jishu = 0;
     // 仅在高置信度下置 one-hot 标志位，并通知策略层“本次推理可用”
     if(big_class == 0)
     {
+        shibie_jishu++;
+        shibie[shibie_jishu][0] = 1;
         g_flag_weapon = 1;
         g_last_big_class = 0;
         g_infer_done = 1;
@@ -179,6 +182,8 @@ void update_big_class_flags(int big_class, float confidence)
     }
     else if(big_class == 1)
     {
+        shibie_jishu++;
+        shibie[shibie_jishu][0] = 2;
         g_flag_supply = 1;
         g_last_big_class = 1;
         g_infer_done = 1;
@@ -191,6 +196,8 @@ void update_big_class_flags(int big_class, float confidence)
     }
     else if(big_class == 2)
     {
+        shibie_jishu++;
+        shibie[shibie_jishu][0] = 3;
         g_flag_vehicle = 1;
         g_last_big_class = 2;
         g_infer_done = 1;
@@ -522,7 +529,7 @@ static int get_active_tracking_side();
 #define RED_EDGE_TRACK_CONNECT_Y_GAP 3 // 红块连接边线纵向判定阈值（单位：像素行）：只比较候选红点附近的边线点，避免远处边线误排除
 #endif
 #ifndef SAVE_RED_TRIGGER_FULL_FRAME_ONCE
-#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 1 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
+#define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 0 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
 #endif
 
 #ifndef RED_TRIGGER_FULL_FRAME_SAVE_PATH
@@ -530,7 +537,7 @@ static int get_active_tracking_side();
 #endif
 
 #ifndef RED_ROI_BOX_W
-#define RED_ROI_BOX_W 25           // 红块触发 ROI 宽度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
+#define RED_ROI_BOX_W 27           // 红块触发 ROI 宽度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
 #endif
 #ifndef RED_ROI_BOX_H
 #define RED_ROI_BOX_H 18           // 红块触发 ROI 高度（像素，基于 160x120 调参口径；320 原图裁剪时自动乘 2）
@@ -554,13 +561,13 @@ static int get_active_tracking_side();
 
 // ---- 纯红颜色阈值：决定哪些像素会被视为“定位红块” ----
 #ifndef RED_PURE_R_MIN
-#define RED_PURE_R_MIN 110         // 红块最小 R 通道阈值：放宽暗处和反光边缘的红色保留范围
+#define RED_PURE_R_MIN 120         // 红块最小 R 通道阈值：放宽暗处和反光边缘的红色保留范围
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 90          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
+#define RED_PURE_G_MAX 60          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 90          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
+#define RED_PURE_B_MAX 60          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，值越大越省 CPU 但触发越慢
@@ -1055,10 +1062,10 @@ void motor_control_callback1()
     }
     motor_dir_1.set_level(1);
     motor_dir_2.set_level(1);
-   // motor_pwm_1.set_duty(4000);//左电机占空比
+    motor_pwm_1.set_duty(4000);//左电机占空比
 
     //motor_pwm_2.set_duty(4000);//右电机占空比
-    motor_pwm_2.set_duty(4000);//右电机占空比
+    //motor_pwm_2.set_duty(4000);//右电机占空比
    // printf("占空比设置完成");
 }
 void direction_control_callback()
@@ -3714,7 +3721,7 @@ void if_yuanhuan()
 #if ELEMENT_STATE_DEBUG
             // std::cout<<"juli: "<< juli <<std::endl;
 #endif
-            if(juli>10000)
+            if(juli>6500)
             {
                 yuanhuan = 0;
                 juli = 0;

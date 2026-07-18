@@ -7,7 +7,7 @@ export PATH=/opt/ls_2k0300_env/loongson-gnu-toolchain-8.3-x86_64-loongarch64-lin
 WORK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"  # 脚本所在绝对路径（关键修复）
 OUT_DIR="${WORK_DIR}/../out"                              # out目录绝对路径
 USER_DIR="${WORK_DIR}/../user"                            # user目录绝对路径
-REMOTE_IP="192.168.2.77"                                  # 远程设备IP
+REMOTE_IP="192.168.137.226"                                  # 远程设备IP
 REMOTE_USER="root"                                        # 远程登录用户
 REMOTE_PATH="/home/root/"                                 # 远程上传路径
 MAKE_JOBS=$(nproc)                                        # make编译线程数
@@ -48,7 +48,7 @@ info_echo "待上传文件/目录：${parent_dir_name}"
 
 # 6. SCP上传文件到远程设备，-O 兼容老版本openssh，增加上传校验
 info_echo "开始上传文件到 ${REMOTE_USER}@${REMOTE_IP}:${REMOTE_PATH}"
-scp -O "${parent_dir_name}" "${REMOTE_USER}@${REMOTE_IP}:${REMOTE_PATH}" || error_exit "文件上传失败，请检查网络/远程权限/文件是否存在！"
+scp "${parent_dir_name}" "${REMOTE_USER}@${REMOTE_IP}:${REMOTE_PATH}" || error_exit "文件上传失败，请检查网络/远程权限/文件是否存在！"
 
 # 7. 全部执行完成
 info_echo "✅ 所有操作执行完成：清理目录 → cmake编译 → make编译 → 文件上传 均成功！"
