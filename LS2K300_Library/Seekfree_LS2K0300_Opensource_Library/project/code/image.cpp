@@ -261,8 +261,8 @@ float gyro_target_scale_curve; // 弯道目标角速度缩放（单位：IMU Z �
 float aver_Speed_curve; // 弯道 PID 基础速度（单位：编码器计数/控制周期）：普通巡线进入弯道 PID 档后替代 aver_Speed
 int yumao_curve; // 弯道 PID 预瞄点索引（单位：重采样中线点序号）：普通巡线进入弯道 PID 档后替代 yumao
 uint8_t g_segmented_direction_pid_enable = 1; // 分段方向 PID 开关：1=普通巡线 P/D 平滑过渡且差速参数满弯滞回切换，0=完全沿用普通 P/D 和差速
-float g_curve_pid_straight_score_px = 20.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
-float g_curve_pid_full_curve_score_px = 22.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
+float g_curve_pid_straight_score_px = 18.0f; // 分段 PID 直道阈值（单位：像素）：近远预瞄横向差+误差兜底低于该值时 blend=0
+float g_curve_pid_full_curve_score_px = 20.0f; // 分段 PID 满弯阈值（单位：像素）：综合曲率分达到该值时 blend=1
 float g_curve_pid_error_weight = 0.9f; // 分段 PID 误差兜底权重（单位：无量纲）：远点不足时用当前误差参与弯道判断
 float g_curve_pid_blend_alpha = 0.7f; // 分段 PID 低通新值权重（单位：0~1）：只用于 P/D 平滑过渡，越小越稳，越大越跟手
 float g_curve_pid_diff_hysteresis_px = 8.0f; // 分段 PID 差速滞回宽度（单位：像素）：满弯阈值打开，低于 full-hysteresis 后才释放弯道差速档
@@ -296,7 +296,7 @@ float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数�
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 85.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
+float g_shizi_fixed_speed = 77.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
