@@ -298,6 +298,7 @@ int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄�
 
 float g_shizi_fixed_speed = 75.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
 float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
+float g_class_raoxing_fixed_speed = 55.0f; // 识别左/右绕行固定速度（单位：编码器计数/控制周期）：仅在分类任务沿单边线绕行时使用，和路障绕行速度分开调参
 int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
 int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
 
@@ -4552,7 +4553,7 @@ void speed_juece()
     else if((g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT) &&
             luzhang == 0 && podao == PODAO_NONE)
     {
-        speed_act = g_luzhang_fixed_speed; // 分类左/右绕行真正接管控制时复用路障固定速度；圆环/十字内分类绕行也走同一速度
+        speed_act = g_class_raoxing_fixed_speed; // 分类左/右绕行使用独立固定速度；圆环/十字内分类绕行也走同一速度
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
