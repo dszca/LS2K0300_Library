@@ -2,7 +2,7 @@
 
 ## Goal
 
-During the initial 4,000 encoder-distance units after entering a crossroad, the
+During the initial 3,000 encoder-distance units after entering a crossroad, the
 line search begins from the raised row already selected by `if_shizi()`. In the
 same interval, the final steering error must remain in the inclusive range
 `[-7.0f, 7.0f]` pixels.
@@ -15,7 +15,7 @@ same interval, the final steering error must remain in the inclusive range
   default of `7.0f` pixels.
 - Reuse the existing symmetric-clamp behavior by extracting its generic part;
   do not make crossroad behavior depend on the slope-only configuration.
-- Apply the crossroad limit only while `shizi == 1 && len_shizi < 4000`.
+- Apply the crossroad limit only while `shizi == 1 && len_shizi < 3000`.
 - Preserve the existing slope, roundabout, and detour error behavior outside
   that interval.
 
@@ -35,10 +35,10 @@ same interval, the final steering error must remain in the inclusive range
 - A non-positive crossroad limit disables only the new crossroad clamp.
 - The limit is symmetric, preserving the sign of a valid steering correction.
 - The normal error path resumes automatically when the crossroad ends or
-  `len_shizi` reaches 4,000.
+  `len_shizi` reaches 3,000.
 
 ## Validation
 
 - Add focused regression coverage for values within the limit, positive and
-  negative saturation, the 4,000-boundary release, and non-crossroad frames.
+  negative saturation, the 3,000-boundary release, and non-crossroad frames.
 - Build the local target and run the focused test after the code change.
