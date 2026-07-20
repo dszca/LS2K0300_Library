@@ -7,7 +7,7 @@ Give classification-driven left and right detours an independent speed setting. 
 ## Scope
 
 - Add `g_class_raoxing_fixed_speed` beside the existing fixed-speed parameters in `image.cpp`.
-- Set its default to `55.0f`, matching the current shared speed so the first build preserves driving behavior.
+- Set its default to `55.0f`. The roadblock speed remains at its independently tuned working-tree value of `80.0f`.
 - In `speed_juece()`, use the new parameter only when `g_task_mode` is `TASK_MODE_LEFT` or `TASK_MODE_RIGHT` and the existing roadblock/slope guards allow classification detour control.
 - Keep the `luzhang == 1` branch on `g_luzhang_fixed_speed`.
 
@@ -15,7 +15,7 @@ Give classification-driven left and right detours an independent speed setting. 
 
 - Do not split left and right classification detours into separate speed parameters.
 - Do not change state-machine priority, encoder-distance completion, preview selection, PID selection, or speed values outside the two detour branches.
-- Do not alter the current default speed of either roadblock or classification detour.
+- Do not alter the current roadblock speed setting.
 
 ## Behavior
 
@@ -27,7 +27,7 @@ The decision order remains unchanged: stop conditions are highest priority, foll
 | `TASK_MODE_LEFT` or `TASK_MODE_RIGHT` | `g_class_raoxing_fixed_speed` |
 | Any other state | Existing logic |
 
-Changing one parameter must not change the other branch's speed. With both defaults at `55.0f`, the generated speed command matches the current build for all states.
+Changing one parameter must not change the other branch's speed. Classification detours start at `55.0f`; roadblock detours retain their current configured speed.
 
 ## Verification
 
