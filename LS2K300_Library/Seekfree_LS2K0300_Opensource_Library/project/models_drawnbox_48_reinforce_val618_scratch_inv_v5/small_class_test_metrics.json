@@ -1,0 +1,79 @@
+{
+  "model_dir": "models_drawnbox_48_reinforce_val618_scratch_inv_v5",
+  "test_total": 1024,
+  "overall_correct": 905,
+  "overall_acc": 0.8837890625,
+  "classes": [
+    "supply",
+    "vehicle",
+    "weapon"
+  ],
+  "per_small_class": {
+    "急救包": {
+      "mapped_big_class": "supply",
+      "total": 174,
+      "correct": 167,
+      "accuracy": 0.9597701149425287,
+      "predicted_big_class_counts": {
+        "supply": 167,
+        "weapon": 3,
+        "vehicle": 4
+      }
+    },
+    "手榴弹": {
+      "mapped_big_class": "weapon",
+      "total": 169,
+      "correct": 145,
+      "accuracy": 0.8579881656804734,
+      "predicted_big_class_counts": {
+        "weapon": 145,
+        "vehicle": 5,
+        "supply": 19
+      }
+    },
+    "救护车": {
+      "mapped_big_class": "vehicle",
+      "total": 170,
+      "correct": 149,
+      "accuracy": 0.8764705882352941,
+      "predicted_big_class_counts": {
+        "vehicle": 149,
+        "weapon": 1,
+        "supply": 20
+      }
+    },
+    "望远镜": {
+      "mapped_big_class": "supply",
+      "total": 168,
+      "correct": 152,
+      "accuracy": 0.9047619047619048,
+      "predicted_big_class_counts": {
+        "supply": 152,
+        "weapon": 8,
+        "vehicle": 8
+      }
+    },
+    "枪械": {
+      "mapped_big_class": "weapon",
+      "total": 171,
+      "correct": 146,
+      "accuracy": 0.8538011695906432,
+      "predicted_big_class_counts": {
+        "vehicle": 19,
+        "weapon": 146,
+        "supply": 6
+      }
+    },
+    "装甲车": {
+      "mapped_big_class": "vehicle",
+      "total": 172,
+      "correct": 146,
+      "accuracy": 0.8488372093023255,
+      "predicted_big_class_counts": {
+        "vehicle": 146,
+        "supply": 10,
+        "weapon": 16
+      }
+    }
+  }
+}
