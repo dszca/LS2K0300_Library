@@ -6,7 +6,12 @@
 #include "zf_common_headfile.hpp"
 #include <opencv2/opencv.hpp>
 #include "image.h"
+#include "luzhang_trigger.hpp"
+#include "luzhang_width_debug_policy.hpp"
 #include "pid_select.h"
+#include "shizi_search_policy.hpp"
+#include "short_midline_preview_policy.hpp"
+#include "track_error_limit.hpp"
 #include "curve_pid_hysteresis.hpp"
 #include "red_boundary_trigger.hpp"
 #include "red_trigger_component.hpp"
@@ -96,7 +101,6 @@ int g_preview_source_mode = PREVIEW_SOURCE_MID; // 当前预瞄点来源模式�
 int g_class_prepare_yumao = 16;                         // 分类准备态预瞄点索引（单位：重采样点）：红块已确认但结果未返回时提前收近预瞄，减少“冲过去才绕”的滞后
 int g_class_fixed_turn_out_distance = 2000;              // 分类左/右绕行保持里程前半段（单位：左右编码器绝对步数和）：沿边线绕行时参与总保持距离计算
 int g_class_fixed_turn_back_distance = 2000;             // 分类左/右绕行保持里程后半段（单位：左右编码器绝对步数和）：沿边线绕行时参与总保持距离计算
-int g_class_raoxing_min_error_distance = 1500;           // 分类左/右绕行最小误差保持里程（单位：左右编码器绝对步数和）：任务开始即强制绕行方向，达到该值后恢复图像误差
 float g_class_edge_lost_fallback_error_px = 15.0f;       // 分类沿边线绕行丢边线兜底误差（单位：像素）：只在对应边线预瞄点取不到时按绕行方向给固定误差，防止误差回零
 float g_luzhang_edge_lost_fallback_error_px = 15.0f;     // 路障沿边线绕行丢边线兜底误差（单位：像素）：只在对应边线预瞄点取不到时按路障方向给固定误差，防止绕行突然回正
 
@@ -292,15 +296,14 @@ float g_dynamic_speed_unstable_error_delta_px = 6.0f; // 姿态不稳误差跳�
 int g_dynamic_speed_unstable_hold_frames = 5; // 姿态不稳禁提速保持帧数（单位：图像帧）：越大越稳但出弯提速越慢，连续急弯建议从 5 帧起步
 uint8_t g_short_preview_speed_slowdown_enable = 1; // 短线预瞄降速开关：1=当前控制线不够 yumao 预瞄层时在动态控速结果上乘降速系数，0=不额外压速
 float g_short_preview_speed_slowdown_ratio = 0.78f; // 短线预瞄降速系数（单位：无量纲，0~1）：越小短线弯越保守，过小会明显拖慢出弯和短直道恢复
+float g_short_midline_preview_slope_gain = 0.5f; // 短中线预瞄斜率外推系数：中线到不了当前预瞄层时按末段斜率和缺失层数补误差，1=线性外推
 
 uint8_t g_preview_missing_switch_longer_side_enable = 1; // 预瞄不足/明显长边切换开关：1=当前侧够不到预瞄层时选更长侧，或两侧都够时另一侧明显更长才切；0=始终优先保持旧侧
 int g_preview_longer_side_switch_margin_points = 5; // 两侧都能取到预瞄点时的切换裕量（单位：重采样中线点）：另一侧至少多出该点数才切边，建议 5~8
 
-float g_shizi_fixed_speed = 75.0f; // 十字状态固定速度（单位：编码器计数/控制周期）：进入十字后直接使用该速度，不再走普通动态降速
-float g_luzhang_fixed_speed = 65.0f; // 路障绕行固定速度（单位：编码器计数/控制周期）：路障延边线控制时不走普通 85 基础速度，避免绕行阶段突然过快
-float g_class_raoxing_fixed_speed = 55.0f; // 识别左/右绕行固定速度（单位：编码器计数/控制周期）：仅在分类任务沿单边线绕行时使用，和路障绕行速度分开调参
-int g_luzhang_detect_block_after_raoxing_distance = 8000; // 绕行结束后禁止再次判路障的冷却里程（单位：左右编码器绝对步数和）：防止刚绕完又被同一红色块/边线误触发
-int g_shizi_exit_distance_max = 15000; // 十字最大保持里程（单位：左右编码器绝对步数和）：第二次检测未及时出现时，超过该里程自动退出十字
+float g_shizi_initial_error_limit_px = 10.0f; // 十字初始重搜误差限幅（单位：像素）：状态1且里程小于3000时限制方向外环输入到 ±该值，<=0 表示关闭
+float g_class_raoxing_fixed_speed = 50.0f; // 识别左/右绕行固定速度（单位：编码器计数/控制周期）：仅在分类任务沿单边线绕行时使用，和路障绕行速度分开调参
+int g_luzhang_detect_block_after_raoxing_distance = 8000; // 路障屏蔽状态结束后的再次判定冷却里程（单位：左右编码器绝对步数和）：防止同一几何形态连续重复置状态
 
 // 坡道 TOF 状态机参数区：
 // 只在普通巡线进入坡道前触发；TOF 阈值和里程均强依赖实车安装角度，调坡道时优先只改这一组变量。
@@ -308,13 +311,13 @@ uint8_t g_podao_enable = 1; // 坡道检测总开关：1=允许 DL1X 触发坡�
 int g_podao_tof_enter_min = 20; // 坡道触发 TOF 原始距离下限（单位：DL1X in_distance_raw 原始值）：低于该值按无效读数处理
 int g_podao_tof_enter_max = 700; // 坡道触发 TOF 原始距离上限（单位：DL1X in_distance_raw 原始值）：距离落在[min,max]并连续满足才认为检测到坡道
 int g_podao_tof_confirm_frames = 3; // 坡道 TOF 连续确认帧数（单位：图像帧）：越大越抗误触发，但进入坡道会更晚
-int g_podao_detect_distance = 2500; // 检测到坡道后的过渡里程（单位：左右编码器绝对步数和）：达到后切入“在坡道上”状态
+int g_podao_detect_distance = 1500; // 检测到坡道后的过渡里程（单位：左右编码器绝对步数和）：达到后切入“在坡道上”状态
 int g_podao_on_distance = 6000; // 坡道上保持里程（单位：左右编码器绝对步数和）：达到后进入结束坡道恢复段
 int g_podao_end_distance = 500; // 结束坡道恢复段里程（单位：左右编码器绝对步数和）：达到后恢复正常逆透视
 int g_podao_min_edge_points = 6; // 坡道左右边线平均生成中线所需最少点数（单位：重采样点）：不足时回退到原中线生成函数
 int g_podao_preview_yumao = 20; // 坡道状态专用预瞄点索引（单位：重采样中线点序号）：只在坡道非逆透视状态下替代普通 yumao
 float g_podao_fixed_speed = 60.0f; // 坡道状态固定速度（单位：编码器计数/控制周期）：坡道检测到、坡道上、结束坡道三段都使用该速度，不走普通动态控速
-float g_podao_error_limit_px = 10.0f; // 坡道误差限幅（单位：像素）：坡道状态下把方向外环输入误差限制在 ±该值，<=0 表示关闭坡道误差限幅
+float g_podao_error_limit_px = 5.0f; // 坡道误差限幅（单位：像素）：坡道状态下把方向外环输入误差限制在 ±该值，<=0 表示关闭坡道误差限幅
 uint8_t g_podao_debug_print_enable = 0; // 坡道调试打印开关：1=低频打印坡道状态，0=关闭；只影响终端输出，不改变控制逻辑
 int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：图像帧）：越小越方便观察，越大越不影响实时性
 
@@ -476,9 +479,8 @@ extern float R_out[100][2];
 extern int Lnum2;
 extern int Rnum2;
 extern int yuanhuan;
-extern int shizi;
 extern int luzhang;
-extern int dir_luzhang; // 路障绕行方向锁存值：1=右绕，-1=左绕，供路障沿边线绕行策略保持方向一致
+extern int dir_luzhang; // 兼容保留的路障方向变量：被动屏蔽状态中固定为 0，不参与循迹控制
 // 当前真正可用的控制侧在后文定义，这里前向声明给元素调试打印使用
 static int get_active_tracking_side();
 
@@ -515,19 +517,10 @@ static int get_active_tracking_side();
 #define RED_EDGE_SLOWDOWN_Y_MIN 10 // 红块提前减速最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）：有效跳变点达到该高度才减速
 #endif
 #ifndef RED_EDGE_TRIGGER_Y_MIN
-#define RED_EDGE_TRIGGER_Y_MIN 50 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
+#define RED_EDGE_TRIGGER_Y_MIN 40 // 红块正式触发最小纵坐标（单位：像素行，基于 160x120，y 越大越靠近车）
 #endif
 #ifndef RED_EDGE_FIRST_POINT_SCAN_DOWN
 #define RED_EDGE_FIRST_POINT_SCAN_DOWN 20 // 找到第一个有效跳变点后，后续列从该点下方多少行开始扫描（单位：像素行）：减少向上搜索距离但不跳过列遍历
-#endif
-#ifndef RED_EDGE_REJECT_TRACK_CONNECTED
-#define RED_EDGE_REJECT_TRACK_CONNECTED 1 // 红块连接边线排除开关：1=有效红色跳变点贴近当前边线时整块不触发，0=不做边线连接排除
-#endif
-#ifndef RED_EDGE_TRACK_CONNECT_X_GAP
-#define RED_EDGE_TRACK_CONNECT_X_GAP 5 // 红块连接边线横向判定阈值（单位：像素列）：红点与逆透视前原始边线横向距离小于等于该值视为贴边
-#endif
-#ifndef RED_EDGE_TRACK_CONNECT_Y_GAP
-#define RED_EDGE_TRACK_CONNECT_Y_GAP 3 // 红块连接边线纵向判定阈值（单位：像素行）：只比较候选红点附近的边线点，避免远处边线误排除
 #endif
 #ifndef SAVE_RED_TRIGGER_FULL_FRAME_ONCE
 #define SAVE_RED_TRIGGER_FULL_FRAME_ONCE 0 // 整帧备份开关：1=首次红块 ROI 生成时保存当前 320x240 BGR 原图，0=关闭落盘避免影响实时性
@@ -565,10 +558,10 @@ static int get_active_tracking_side();
 #define RED_PURE_R_MIN 120         // 红块最小 R 通道阈值：放宽暗处和反光边缘的红色保留范围
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 60          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
+#define RED_PURE_G_MAX 70          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 60          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
+#define RED_PURE_B_MAX 70          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，值越大越省 CPU 但触发越慢
@@ -586,7 +579,7 @@ static int get_active_tracking_side();
 #define ASSISTANT_PORT 8086
 #endif
 #ifndef ASSISTANT_ENABLE_TX
-#define ASSISTANT_ENABLE_TX   0 // 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
+#define ASSISTANT_ENABLE_TX    0// 旧兼容开关：默认作为 TCP 图传开关的初始值，示波器和调参已拆到无线串口
 #endif
 #ifndef ASSISTANT_TCP_IMAGE_ENABLE
 #define ASSISTANT_TCP_IMAGE_ENABLE ASSISTANT_ENABLE_TX // TCP 图传开关：1=启用 TCP 图传，0=关闭 TCP 图传链路；调参固定走无线串口
@@ -636,10 +629,6 @@ static int get_active_tracking_side();
 #ifndef RED_SLOWDOWN_PRINT_ENABLE
 #define RED_SLOWDOWN_PRINT_ENABLE BEEP_ELEMENT_PRINT_ENABLE // 红块提前减速中文打印开关：默认跟随蜂鸣器元素打印开关，1=打印触发阈值和实际减速结果
 #endif
-#ifndef LUZHANG_RED_CONNECTED_Y_MIN
-#define LUZHANG_RED_CONNECTED_Y_MIN 30    // 路障红色连边线最小纵坐标（单位：像素行，基于 160x120）：只有 y>该值才允许进路障
-#endif
-
 #undef TRACK_ARRAY_DEBUG
 #define TRACK_ARRAY_DEBUG 0                // 强制关闭边线数组调试打印：避免被外部宏重新打开后再次刷终端
 
@@ -662,6 +651,13 @@ static int get_active_tracking_side();
 #undef ELEMENT_STATE_DEBUG
 #define ELEMENT_STATE_DEBUG 0              // 强制关闭元素状态调试打印：保持主循环终端安静，不影响元素判定本身
 
+#ifndef LUZHANG_WIDTH_PRINT_ENABLE
+#define LUZHANG_WIDTH_PRINT_ENABLE 0       // 路宽打印开关：1=输出当前预瞄层路宽，0=关闭
+#endif
+#ifndef LUZHANG_WIDTH_PRINT_INTERVAL
+#define LUZHANG_WIDTH_PRINT_INTERVAL 50     // 路宽打印间隔（图像帧）：调试时每帧打印，确认后可改大以减少串口输出
+#endif
+
 #ifndef ELEMENT_STATE_DEBUG_INTERVAL
 #define ELEMENT_STATE_DEBUG_INTERVAL 20    // 元素判定打印间隔（按主循环帧计数）
 #endif
@@ -670,7 +666,10 @@ static int get_active_tracking_side();
 #define ASSISTANT_DEBUG_PRINT 0            // 强制关闭上位机发送统计打印：仅保留图传/波形功能，不输出发送日志
 
 #ifndef SHIZI_CONFIRM_FRAMES
-#define SHIZI_CONFIRM_FRAMES 2             // 十字确认帧数：连续满足 3 帧才切入十字，避免单侧丢线误触发
+#define SHIZI_CONFIRM_FRAMES 2             // 十字确认帧数：连续满足 2 帧才切入十字，避免单侧丢线误触发
+#endif
+#ifndef SHIZI_DEBUG_PRINT_ENABLE
+#define SHIZI_DEBUG_PRINT_ENABLE 1         // 十字调试打印开关：1=输出候选和确认信息，0=关闭
 #endif
 
 #undef MOTOR_DEBUG_PRINT
@@ -1361,12 +1360,15 @@ int duty = 0;
 float error_last = 0;
 float error;
 volatile float g_error_snapshot = 0.0f; // 控制误差快照：仅在图像线程完成一整帧循迹计算后更新，供 5ms 电机回调稳定读取
+static ShiziSearchWindow g_shizi_search_window = {false, 0, 0};
+static constexpr int kShiziSearchWindowDistance = 3000;
+static constexpr int kShiziSearchStartRow = 119 - 40;
 
 // 圆环状态机可调参数区：
 // 只收口本轮确实需要结合赛道调的状态切换阈值，方便赛道边直接找和改。
 // 调参顺序建议先改里程门槛，再改反方向边线点数门槛；若出环仍偏早，优先增大里程阈值；若已到位但迟迟不出环，再适当降低边线点数阈值。
 int yuanhuan2 =8000;
-int g_round_state3_entry_distance_min = 10000; // 圆环状态2进入状态3的最小累计里程（单位：编码器绝对步数和）：越大越不容易过早出环，但过大可能晚出环
+int g_round_state3_entry_distance_min = 8000; // 圆环状态2进入状态3的最小累计里程（单位：编码器绝对步数和）：越大越不容易过早出环，但过大可能晚出环
 int g_round_state3_opposite_edge_pts_min = 20; // 圆环状态2进入状态3的反方向边线最小点数（单位：重采样边线点数）：越大越要求出环侧边线恢复充分，但过大可能卡在状态2
 
 // 统一获取“当前控制实际使用的预瞄点”：
@@ -1378,7 +1380,7 @@ static bool is_podao_state_active(); // 坡道状态判断：只表示坡道状�
 static bool is_curve_pid_preview_allowed_for_frame()
 {
     return g_segmented_direction_pid_enable &&
-           yuanhuan == 0 && luzhang == 0 && shizi == 0 &&
+           yuanhuan == 0 &&
            g_task_mode == TASK_MODE_NONE && !is_podao_state_active() &&
            g_preview_source_mode == PREVIEW_SOURCE_MID; // 只让普通巡线中线预瞄切弯道档，元素/单边线仍用各自预瞄策略
 }
@@ -1468,7 +1470,7 @@ static void update_segmented_direction_pid_blend()
     }
 
     const bool allowed = g_segmented_direction_pid_enable &&
-                         yuanhuan == 0 && luzhang == 0 && shizi == 0 &&
+                         yuanhuan == 0 &&
                          g_task_mode == TASK_MODE_NONE && !is_podao_state_active() &&
                          g_preview_source_mode == PREVIEW_SOURCE_MID; // 只在普通巡线中线预瞄生效，元素/单边线控制保持原参数
     if(!allowed)
@@ -1556,10 +1558,16 @@ static void update_segmented_direction_pid_blend()
 
 static float apply_round_min_error(float lateral_error_px); // 圆环2误差修正：超过后半段里程后直接按圆环方向给最小误差下限
 static bool is_round_state2_min_error_ready(); // 圆环2最小误差里程窗口判断：圆环2且超过状态3进入最小里程后生效
-static float apply_raoxing_min_error(float lateral_error_px); // 分类绕行误差修正：任务开始后的保持里程内按当前任务方向给最小误差下限
 static float apply_podao_error_limit(float raw_error_px); // 坡道误差限幅：只在坡道状态下限制方向外环输入误差
-static float apply_tracking_error_constraints(float lateral_error_px); // 误差统一出口：圆环、分类绕行和坡道按优先级依次处理
 static void print_round2_error_debug(float final_error_px, const char* source_tag); // 圆环2误差调试打印：输出圆环方向、控制侧、里程和最终误差
+
+static bool is_shizi_initial_rescan_control_active()
+{
+    return g_shizi_search_window.active &&
+           g_task_mode == TASK_MODE_NONE &&
+           luzhang == 0 &&
+           g_preview_source_mode == PREVIEW_SOURCE_MID;
+}
 
 void PIDController::get_error(void)
 {
@@ -1568,14 +1576,14 @@ void PIDController::get_error(void)
     {
         if(is_round_state2_min_error_ready())
         {
-            error = apply_tracking_error_constraints(0.0f); // 无有效中线时仍走统一误差链，圆环/分类绕行可使用最小误差兜底
+            error = apply_shizi_initial_error_limit(g_shizi_search_window.active ? 1 : 0, g_shizi_search_window.distance, is_shizi_initial_rescan_control_active(), apply_podao_error_limit(apply_round_min_error(0.0f)), g_shizi_initial_error_limit_px); // 保留现有十字初段误差限幅，只把状态来源改为 3000 里程窗口
             error_last = error;
             g_error_snapshot = error;
             duty = 0;
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = apply_tracking_error_constraints(0.0f); // 无有效中线时分类绕行保持阶段仍保留最小误差，其他状态回到 0
+        error = 0.0f;              // 无有效中线且没有圆环里程兜底时，方向误差回到 0
         error_last = error;        // 同步本帧最终误差，避免 D 项拿到旧方向
         g_error_snapshot = error;  // 控制线程读取的误差快照同步更新
         duty = 0;                  // 无有效中线时不输出额外转向差速
@@ -1588,21 +1596,48 @@ void PIDController::get_error(void)
     {
         if(is_round_state2_min_error_ready())
         {
-            error = apply_tracking_error_constraints(0.0f); // 预瞄点缺失时仍走统一误差链，圆环/分类绕行可使用最小误差兜底
+            error = apply_shizi_initial_error_limit(g_shizi_search_window.active ? 1 : 0, g_shizi_search_window.distance, is_shizi_initial_rescan_control_active(), apply_podao_error_limit(apply_round_min_error(0.0f)), g_shizi_initial_error_limit_px); // 保留现有十字初段误差限幅，只把状态来源改为 3000 里程窗口
             error_last = error;
             g_error_snapshot = error;
             duty = 0;
             print_round2_error_debug(error, "里程兜底");
             return;
         }
-        error = apply_tracking_error_constraints(0.0f); // 预瞄点取不到时分类绕行保持阶段仍保留最小误差，其他状态回到 0
+        error = 0.0f;              // 预瞄点取不到且没有圆环里程兜底时，方向误差回到 0
         error_last = error;        // 同步本帧最终误差，防止恢复取点时 D 项方向跳变
         g_error_snapshot = error;  // 控制线程误差快照同步更新
         duty = 0;
         return;
     }
-    const float lateral_error_px = (float)preview_x - (LCDW / 2.0f); // 车身横向偏差距离（单位：像素）：向右为正，直接作为方向环误差输入
-    error = apply_tracking_error_constraints(lateral_error_px); // 圆环2先保证出环，分类绕行保持阶段再给最小误差，坡道状态最后限幅
+    float lateral_error_px = (float)preview_x - (LCDW / 2.0f); // 默认使用当前实际预瞄点误差；短中线外推成功时在下面替换
+    if(g_preview_source_mode == PREVIEW_SOURCE_MID)
+    {
+        const float (*active_mid)[2] = nullptr;
+        int active_mid_count = 0;
+        if(xunxian_dir == -1)
+        {
+            active_mid = Lout_MID;
+            active_mid_count = Lmidnum2;
+        }
+        else if(xunxian_dir == 1)
+        {
+            active_mid = Rout_MID;
+            active_mid_count = Rmidnum2;
+        }
+
+        const ShortMidlinePreviewError extrapolated_error = estimate_short_midline_preview_error(
+            active_mid,
+            active_mid_count,
+            get_active_preview_index(),
+            LCDW / 2.0f,
+            g_curve_ff_speed_far_offset,
+            g_short_midline_preview_slope_gain);
+        if(extrapolated_error.extrapolated)
+        {
+            lateral_error_px = extrapolated_error.lateral_error_px; // 末点误差 + 斜率 × 缺失预瞄层数 × 系数
+        }
+    }
+    error = apply_shizi_initial_error_limit(g_shizi_search_window.active ? 1 : 0, g_shizi_search_window.distance, is_shizi_initial_rescan_control_active(), apply_podao_error_limit(apply_round_min_error(lateral_error_px)), g_shizi_initial_error_limit_px); // 保留现有十字初段误差限幅，只把状态来源改为 3000 里程窗口
     error_last = error;                                               // 记录本帧误差：保留给后续图像侧判据或调试复用
     g_error_snapshot = error;                                         // 仅在整帧图像处理完成后更新一次快照，保证控制线程读取稳定
     print_round2_error_debug(error, "正常取点");
@@ -1701,8 +1736,6 @@ uint8_t lw=120;//长度，y坐标
 int Dir[8][2] = { {0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1} };
 float L_line[100][2];
 float R_line[100][2];
-float L_line_raw_for_red[100][2]; // 红块连边线判断用左原始边线缓存（单位：像素坐标）：保存 touxian() 前坐标，不参与主巡线控制
-float R_line_raw_for_red[100][2]; // 红块连边线判断用右原始边线缓存（单位：像素坐标）：保存 touxian() 前坐标，不参与主巡线控制
 float L_out[100][2];
 float R_out[100][2];
 float Mid_line[100][2];
@@ -1710,30 +1743,12 @@ int Rnum2;
 int Lnum2;
 int L_amount = 100, R_amount = 100;  //左右边界搜点时最多允许的点
 int Lnum, Rnum;
-int Lnum_raw_for_red = 0; // 红块连边线判断用左原始边线点数（单位：点）：与 L_line_raw_for_red 同步更新
-int Rnum_raw_for_red = 0; // 红块连边线判断用右原始边线点数（单位：点）：与 R_line_raw_for_red 同步更新
 float rood_wid = 40;//赛道宽度（逆透视后初值，后续由动态宽度低通更新）
 
 static int get_common_seed_hig()
 {
     const int common_hig = (higl < higr) ? higl : higr; // 公共起始搜索高度：取左右当前搜索行中更靠近图像底部的一侧，供最长白列等公共逻辑复用
     return clip(common_hig, 1, LCDH - 2);
-}
-
-static void cache_raw_track_edges_for_red()
-{
-    Lnum_raw_for_red = clip(Lnum, 0, 100); // 左原始边线有效点数（单位：点）：限制到缓存容量，防止异常点数越界
-    Rnum_raw_for_red = clip(Rnum, 0, 100); // 右原始边线有效点数（单位：点）：限制到缓存容量，防止异常点数越界
-    for(int i = 0; i < Lnum_raw_for_red; i++)
-    {
-        L_line_raw_for_red[i][0] = L_line[i][0]; // 左原始边线 x（单位：像素列）：保持二值图原坐标，用于红块贴边排除
-        L_line_raw_for_red[i][1] = L_line[i][1]; // 左原始边线 y（单位：像素行）：保持二值图原坐标，用于红块贴边排除
-    }
-    for(int i = 0; i < Rnum_raw_for_red; i++)
-    {
-        R_line_raw_for_red[i][0] = R_line[i][0]; // 右原始边线 x（单位：像素列）：保持二值图原坐标，用于红块贴边排除
-        R_line_raw_for_red[i][1] = R_line[i][1]; // 右原始边线 y（单位：像素行）：保持二值图原坐标，用于红块贴边排除
-    }
 }
 
 static uint8_t classification_with_bottom_limit(int x, int y, int k, int bottom_limit_y)
@@ -1782,7 +1797,7 @@ void find_longest_white_column()
         }
     }
     //printf("%d\n",lw);
-    if(lw > white_jiansu_yuzhi && jiansu_lengque_flag == 0 && white_jiansu_flag == 0 && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == 0)
+    if(lw > white_jiansu_yuzhi && jiansu_lengque_flag == 0 && white_jiansu_flag == 0 && yuanhuan == 0 && podao == 0)
     {
         white_jiansu_flag = 1;
     }
@@ -1907,7 +1922,6 @@ static bool find_right_seed_with_retry(float *seed_x, float *seed_y, int *seed_h
 static int trace_left_boundary_from_seed(float line[][2], const float seed_x, const float seed_y, bool *first_step_failed);   // 左边线单次爬线入口：给首步失败后的邻近重试辅助函数前向声明
 static int trace_right_boundary_from_seed(float line[][2], const float seed_x, const float seed_y, bool *first_step_failed);  // 右边线单次爬线入口：给首步失败后的邻近重试辅助函数前向声明
 static void update_red_roi_cache_and_preview();                                                                      // 红块 ROI 缓存与图传框选更新入口：在图像主线程里统一刷新，避免图传和推理取到不同帧
-static int find_luzhang_red_connected_dir();                                                                         // 路障红色确认入口：检测红色白黑跳变点是否连接原始边线，返回 1=左边线，-1=右边线，0=未命中
 
 static int retry_left_boundary_after_first_step_fail(float line[][2], const float seed_x, const float seed_y)
 {
@@ -3060,53 +3074,11 @@ void guai_points(float Edge[][2], int num, float angle_out[], int* posi, int* if
 //int xunxian_dir = 0;
 
 int yuanhuan = 0, dir_yuanhuan = 0, suo = 0;
-int shizi = 0, len_shizi = 0;
 
 
 int yanshi = 0;
 int juli = 0;
 
-float kRaoxingReadyMinErrorLeftPx = 25.0;  // 左绕最小误差幅值（单位：像素）：实际误差符号由左绕方向固定为负
-float kRaoxingReadyMinErrorRightPx = 25.0; // 右绕最小误差幅值（单位：像素）：实际误差符号由右绕方向固定为正
-
-static bool is_class_raoxing_min_error_ready()
-{
-    if(g_task_mode != TASK_MODE_LEFT && g_task_mode != TASK_MODE_RIGHT)
-    {
-        return false; // 只在当前分类绕行任务内生效，任务结束或被高优先级元素取消后立即释放
-    }
-
-    if(g_class_raoxing_min_error_distance <= 0)
-    {
-        return false; // 保持里程设为 0 或负数时关闭最小误差，便于现场快速回退
-    }
-    return (g_task_progress < g_class_raoxing_min_error_distance); // 分类结果置入绕行任务后立即生效，到达保持里程后恢复图像误差
-}
-
-static float apply_raoxing_min_error(float lateral_error_px)
-{
-    if(!is_class_raoxing_min_error_ready())
-    {
-        return lateral_error_px; // 非当前分类绕行保持阶段不改误差，避免影响普通巡线和其他元素
-    }
-
-    const bool left_raoxing = (g_task_mode == TASK_MODE_LEFT);
-    const float minimum_error_magnitude =
-        left_raoxing ? std::fabs(kRaoxingReadyMinErrorLeftPx) : std::fabs(kRaoxingReadyMinErrorRightPx);
-    if(minimum_error_magnitude <= 0.0f)
-    {
-        return lateral_error_px; // 参数设为 0 时显式关闭分类绕行最小误差
-    }
-
-    const float minimum_error_px = left_raoxing ? -minimum_error_magnitude : minimum_error_magnitude;
-    if(lateral_error_px * minimum_error_px < 0.0f ||
-       std::fabs(lateral_error_px) < minimum_error_magnitude)
-    {
-        return minimum_error_px; // 方向反向或幅值不足时，恢复当前分类绕行方向的最小误差
-    }
-
-    return lateral_error_px; // 误差方向正确且幅值已经足够时不再放大，避免后半段持续过度内切
-}
 static bool is_round_state2_min_error_ready()
 {
     return (yuanhuan == 2 && juli > g_round_state3_entry_distance_min); // 圆环2最小误差只看后半段里程门槛，超过后直接启用误差下限
@@ -3145,22 +3117,7 @@ static float apply_podao_error_limit(float raw_error_px)
         return raw_error_px; // 非坡道状态或限幅关闭时不改误差，避免影响普通巡线和其他元素
     }
 
-    if(raw_error_px > g_podao_error_limit_px)
-    {
-        return g_podao_error_limit_px; // 坡道右偏误差上限（单位：像素）：限制方向外环输入，避免坡面坏线导致大幅打角
-    }
-    if(raw_error_px < -g_podao_error_limit_px)
-    {
-        return -g_podao_error_limit_px; // 坡道左偏误差下限（单位：像素）：与正方向对称，保持坡道转向量可控
-    }
-    return raw_error_px;
-}
-
-static float apply_tracking_error_constraints(float lateral_error_px)
-{
-    const float round_corrected_error = apply_round_min_error(lateral_error_px); // 圆环出环方向先于分类绕行任务参与误差计算
-    const float raoxing_corrected_error = apply_raoxing_min_error(round_corrected_error); // 分类绕行接管圆环时以当前任务方向为准
-    return apply_podao_error_limit(raoxing_corrected_error); // 坡道限幅最后执行，保证最终送入方向环的误差受保护
+    return clamp_tracking_error_abs(raw_error_px, g_podao_error_limit_px);
 }
 
 static void print_round2_error_debug(float final_error_px, const char* source_tag)
@@ -3218,9 +3175,6 @@ int beep_flag = 0;
 int g_beep_hold_frames = 0; // 蜂鸣器保持帧数（单位：图像帧）：元素触发后维持若干帧高电平，避免报警声太短听不见
 
 int jian = 0, jianms = 0;
-int g_shizi_search_h_debug = -1;        // 十字二次搜线起始高度（单位：逆透视图像行号，-1 表示本帧未触发十字重搜）
-int g_shizi_corner_idx_debug = -1;      // 十字用于反算起始高度的拐点索引（单位：点序号，-1 表示未使用拐点）
-int g_shizi_corner_side_debug = 0;      // 十字起始高度来源侧别（-1=左拐点，1=右拐点，0=默认中心）
 int g_round_state2_edge_pts_debug = 0;  // 圆环状态1->2当前用于判定的恢复侧边线点数（单位：点）
 
 static void trigger_beep_event(int hold_frames, const char* element_name)
@@ -3299,9 +3253,9 @@ static bool is_podao_entry_allowed_for_frame()
     {
         return false; // 起跑保护或出界阶段不允许新进坡道，避免和安全/保护状态抢主流程
     }
-    if(yuanhuan != 0 || luzhang != 0 || shizi != 0)
+    if(yuanhuan != 0)
     {
-        return false; // 圆环、路障、十字属于高优先级元素，不让坡道检测插入改写透视链路
+        return false; // 圆环状态不让坡道检测插入改写透视链路；路障仅作元素屏蔽，不阻断坡道
     }
     if(g_task_mode != TASK_MODE_NONE)
     {
@@ -3481,10 +3435,6 @@ static void debug_print_element_state()
            // g_round_state2_edge_pts_debug,
            // luzhang,
            // dir_luzhang,
-           // shizi,
-           // g_shizi_search_h_debug,
-           // g_shizi_corner_idx_debug,
-           // g_shizi_corner_side_debug,
            // ifzhi_L,
            // ifzhi_R,
            // ang_numL,
@@ -3536,23 +3486,48 @@ void if_banmaxian()
 }
 
 //路障
+static void debug_print_luzhang_width()
+{
+#if LUZHANG_WIDTH_PRINT_ENABLE
+    static int luzhang_width_print_tick = 0;
+    const int luzhang_width_print_interval =
+        (LUZHANG_WIDTH_PRINT_INTERVAL > 0) ? LUZHANG_WIDTH_PRINT_INTERVAL : 1;
+    if((++luzhang_width_print_tick % luzhang_width_print_interval) != 0)
+    {
+        return;
+    }
+
+    const LuzhangWidthDebugSample sample = make_luzhang_width_debug_sample(
+        Lnum2,
+        Rnum2,
+        (Lnum2 > kLuzhangWidthSampleIndex) ? static_cast<int>(L_out[kLuzhangWidthSampleIndex][0]) : 0,
+        (Rnum2 > kLuzhangWidthSampleIndex) ? static_cast<int>(R_out[kLuzhangWidthSampleIndex][0]) : 0);
+    if(sample.valid)
+    {
+        printf("路宽=%lld 取点=%d ifzhi_L=%d ifzhi_R=%d\r\n", sample.width, kLuzhangWidthSampleIndex, ifzhi_L, ifzhi_R);
+    }
+    else
+    {
+        printf("路宽=无效 Lnum2=%d Rnum2=%d（固定取点%d不可用）\r\n", Lnum2, Rnum2, kLuzhangWidthSampleIndex);
+    }
+    fflush(stdout); // 板端 stdout 被重定向时也立即可见，不等缓冲区积满
+#endif
+}
+
 void if_luzhang()
 {
    // printf("3");
    // printf("1");
     if(luzhang==1)
     {
-        //int yumaobeifen = yumao;
-        yumao = 13;
-        luzhangjuli += get_encoder_step_abs_sum(); // 路障状态内优先累计退出里程：即使红色块消失或圆环候选成立，也必须能正常退出路障
-        if(luzhangjuli>=4000) 
+        luzhangjuli += get_encoder_step_abs_sum(); // 被动路障状态只累计屏蔽里程，不改循迹或速度
+        if(luzhangjuli>=4000)
         {
-            yumao = yumaobeifen;
             luzhang=0;
             luzhangjuli=0;
             dir_luzhang=0;
-            g_luzhang_detect_block_after_raoxing_active = 1; // 路障绕行结束后进入路障判定冷却，防止同一红色障碍再次触发
-            g_luzhang_detect_block_after_raoxing_juli = 0;   // 冷却里程从绕行结束当帧重新开始累计
+            g_luzhang_detect_block_after_raoxing_active = 1; // 屏蔽状态结束后进入冷却，防止同一几何形态连续重复触发
+            g_luzhang_detect_block_after_raoxing_juli = 0;
         }
         return; // 已经在路障状态时只维护绕行里程和退出，不再重新跑入口判定
     }
@@ -3566,64 +3541,36 @@ void if_luzhang()
         g_luzhang_detect_block_after_raoxing_active = 0; // 冷却完成后恢复正常路障入口判定
         g_luzhang_detect_block_after_raoxing_juli = 0;
     }
-    if(g_class_prepare_active != 0 || g_task_mode != TASK_MODE_NONE)
+    if(Lnum2 <= kLuzhangWidthSampleIndex || Rnum2 <= kLuzhangWidthSampleIndex)
     {
-        return; // 分类准备/绕行期间禁止新路障判断：避免红色分类目标或单边线绕行过程再次误触发路障
+        return; // 固定用于路宽判定的第 15 个重采样点不存在时，不判路障
     }
 
-    /*
-    // 路障入口旧附加条件先停用：当前只用“红色白黑跳变点连接原始边线”一个条件确认路障。
-    if(yuanhuan != 0 || shizi != 0 || is_yuanhuan_entry_candidate())
+    const int left_preview_x = (int)L_out[kLuzhangWidthSampleIndex][0];
+    const int right_preview_x = (int)R_out[kLuzhangWidthSampleIndex][0];
+
+    const LuzhangTriggerDecision decision = evaluate_luzhang_trigger(
+        true,
+        true,
+        g_class_prepare_active != 0,
+        g_task_mode != TASK_MODE_NONE,
+        left_preview_x,
+        right_preview_x,
+        ifzhi_L,
+        ifzhi_R);
+    if(!decision.trigger)
     {
         return;
     }
-    if(!has_red_block_for_luzhang())
-    {
-        //printf("没有红色特征\n");
-        //return; // 路障必须同时有红色块特征：避免普通断线、边线缺失或窄路宽误触发路障状态
-    }
-    */
-   /*
-    if(Lnum2 <= yumao || Rnum2 <= yumao)
-    {
-        return;
-    }
-        */
-    /*
-    // 路障入口旧几何条件先停用：不再依赖路宽，只保留“红色连边线 + 同侧拐点”的确认方式。
-    int lukuan = fabs(L_out[yumao][0] - R_out[yumao][0]);
-    //printf("%d\n",lukuan);
-    if(ifzhi_L == 1 && ifzhi_R == 0 && lukuan<=60 && luzhang == 0)
-    {
-         yumaobeifen = yumao;
-        //printf("luzhang");
-        luzhang = 1;
-        trigger_beep_event(LUZHANG_BEEP_HOLD_FRAMES, "左侧路障"); // 左侧路障首次确认时蜂鸣器短响：便于赛道上确认已切入路障绕行状态
-        dir_luzhang = 1;
-    }
-
-    if(ifzhi_L == 0 && ifzhi_R == 1 && lukuan<=30 && luzhang == 0)
-    {
-         yumaobeifen = yumao;
-       // printf("luzhuang");
-        luzhang = 1;
-        trigger_beep_event(LUZHANG_BEEP_HOLD_FRAMES, "右侧路障"); // 右侧路障首次确认时蜂鸣器短响：与左侧保持一致，只在状态切入瞬间触发一次
-        dir_luzhang = -1;
-    }
-    */
-
-    const int red_connected_dir = find_luzhang_red_connected_dir(); // 路障红色入口条件：红色白黑跳变点连接哪侧原始边线，1=左边线，-1=右边线，0=未命中
-    const bool red_connected_side_has_corner =
-        (red_connected_dir > 0 && ang_numL > 0) || (red_connected_dir < 0 && ang_numR > 0); // 路障必须满足同侧边线有拐点：ang_num>0 才是拐点，ifzhi==1 表示直线
-    if(red_connected_dir != 0 && red_connected_side_has_corner && luzhang == 0 && yuanhuan == 0)
-    {
-        const int luzhang_dir = red_connected_dir;      // 路障控制方向改为反向绕开障碍：红点连左边线时右绕，红点连右边线时左绕
-        yumaobeifen = yumao;                         // 记录进入路障前的预瞄层：路障结束后恢复原来的巡线预瞄
-        luzhang = 1;                                 // 进入路障状态：后续按编码器累计里程退出
-        trigger_beep_event(LUZHANG_BEEP_HOLD_FRAMES, (luzhang_dir > 0) ? "左侧路障" : "右侧路障"); // 红色连边线首次确认路障时蜂鸣器短响：便于实车确认触发点
-        dir_luzhang = luzhang_dir;                   // 路障方向按巡线策略写入：1=右绕并沿右边线，-1=左绕并沿左边线
-    }
-
+    luzhang = 1;                                 // 进入被动路障屏蔽状态：后续只按里程退出，不改变循迹和速度
+    luzhangjuli = 0;
+    dir_luzhang = 0;
+    g_red_slowdown_active = 0;
+    g_red_slowdown_hold_distance = 0;
+    g_red_infer_ready_cache = 0;
+    g_red_roi64_cache.release();
+    g_red_roi_preview_active = 0;
+    g_class_prepare_active = 0;
 }
 //圆环
 void if_yuanhuan()
@@ -3649,7 +3596,7 @@ void if_yuanhuan()
         return;
     }
 
-    if(luzhang == 0 && yuanhuan == 0 && shizi ==0)
+    if(luzhang == 0 && yuanhuan == 0)
     {
         if(is_yuanhuan_entry_candidate() && ifzhi_L == 1)
         {
@@ -3740,152 +3687,62 @@ static bool is_shizi_candidate_for_frame()
             (ang_numR > 0 && ang_numR < 5 && ang_numL > 0 && ang_numL < 5)); // 十字候选条件：单侧短边+对侧拐点，或双侧同时出现拐点
 }
 
-void if_shizi()
-{ 
-        g_shizi_search_h_debug = -1;       // 每帧进入十字判定前先清空调试值，避免终端沿用上一帧十字搜索高度
-        g_shizi_corner_idx_debug = -1;     // 每帧进入十字判定前先清空拐点索引来源
-        g_shizi_corner_side_debug = 0;     // 每帧进入十字判定前先清空拐点侧别来源
-        if(is_raoxing_block_element_detect())
-        {
-            return; // 绕行/准备绕行状态禁止十字判断：避免单边线绕行时的短线形态误触发十字
-        }
-        static uint8_t shizi_confirm_cnt = 0; // 十字候选连续计数：用于抑制单帧丢线导致的误触发
-        static uint8_t shizi_exit_confirm_cnt = 0; // 十字第二次候选连续计数：进入后再次稳定检测到十字才退出
-        static uint8_t shizi_exit_ready = 0; // 十字退出解锁标志：进入后必须先看到候选消失一次，避免同一次候选被同时当成进和出
-        static uint8_t shizi_entry_lock_until_clear = 0; // 十字退出后的再进入锁：退出后必须等候选消失一次，避免同一个出十字候选立刻又触发新入口
-        /*
-        if(Lnum2 < 2 || Rnum2 < 2)
-        {
-            if(shizi == 0)
-            {
-                //printf("边线数量不足，十字失败");
-                shizi_confirm_cnt = 0;
-            }
-            return;
-        }
-            
-        // 以下旧判定先保留为注释参考，不再参与当前十字状态机：
-        float road_width = fabs(L_out[0][0] - R_out[0][0]);
-        if(road_width<80)
-        {
-            if(shizi == 0)
-            {
-               // printf("赛道宽度不够，十字失败");
-                shizi_confirm_cnt = 0;
-            }
-            return;
-        }
-            
-        if(ang_numL>0 && ang_numR>0)
-        {
-            float angle_diff = fabs(ang_L[ang_numL] - ang_R[ang_numR]);
-            
-            if(angle_diff>0.5f)
-            {
-                if(shizi == 0)
-                {
-                   // printf("角度差别过大，十字失败");
-                    shizi_confirm_cnt = 0;
-                }
-                return;
-            }
-        }
-        */
-        const bool shizi_candidate = (luzhang == 0 && yuanhuan == 0) ? is_shizi_candidate_for_frame() : false;
-        if(shizi == 0 && !shizi_candidate)
-        {
-            shizi_entry_lock_until_clear = 0; // 非十字状态下候选已经离开，允许下一次候选作为新的十字入口
-        }
 
-        if(luzhang==0 && yuanhuan == 0 && shizi == 0 && !shizi_entry_lock_until_clear)
-        {
-            if(shizi_candidate)
-            {
-                if(shizi_confirm_cnt < SHIZI_CONFIRM_FRAMES)
-                {
-                    shizi_confirm_cnt++;
-                }
-                if(shizi_confirm_cnt >= SHIZI_CONFIRM_FRAMES)
-	               {
-	                //printf("十字已检测");
-	                shizi = 1;
-                    len_shizi = 0; // 第一次检测进入十字时清零累计里程：后续只统计本次十字内部行驶距离
-                    shizi_exit_ready = 0; // 进入后先锁住第二次检测，等待候选消失后再允许用下一次候选退出
-                    shizi_exit_confirm_cnt = 0; // 清空退出确认计数：避免上一轮十字残留到本轮
-                    shizi_entry_lock_until_clear = 0; // 正式进入十字后清掉入口锁，后续只由退出逻辑重新置位
-                    trigger_beep_event(10, "进入十字"); // 十字确认进入时蜂鸣器报警：便于实车调试十字状态是否真正触发
-                    shizi_confirm_cnt = 0;
-                }
-            }
-            else
-            {
-                shizi_confirm_cnt = 0;
-            }
-        }
-        else if(shizi == 0)
-        {
-            shizi_confirm_cnt = 0;
-        }
-
-       if (shizi == 1)
-       {
-            len_shizi += get_encoder_step_abs_sum(); // 十字内部累计里程用双轮绝对值：转向时不会因左右编码器符号不同互相抵消
-        if(len_shizi > 5000)
-        {
-            if(!shizi_candidate)
-            {
-                shizi_exit_ready = 1; // 进入后候选已经离开过一次，后续再次检测到候选才允许判定“第二次检测出十字”
-                shizi_exit_confirm_cnt = 0;
-            }
-            else if(shizi_exit_ready)
-            {
-                if(shizi_exit_confirm_cnt < SHIZI_CONFIRM_FRAMES)
-                {
-                    shizi_exit_confirm_cnt++;
-                }
-                if(shizi_exit_confirm_cnt >= SHIZI_CONFIRM_FRAMES)
-                {
-                    shizi = 0; // 第二次稳定检测到十字候选：认为已经到出十字位置，退出十字状态
-                    len_shizi = 0;
-                    shizi_confirm_cnt = 0;
-                    shizi_exit_confirm_cnt = 0;
-                    shizi_exit_ready = 0;
-                    shizi_entry_lock_until_clear = 1; // 退出后等候选消失再允许下一次进入，防止同一个出口连续多帧重复触发入口
-                    trigger_beep_event(10, "退出十字"); // 出十字时也短响一声：便于实车确认第二次检测已生效
-                }
-            }
-        }
-       }
-       if(shizi == 1 && len_shizi >= g_shizi_exit_distance_max)
-       {
-             shizi = 0; // 兜底退出：如果第二次十字候选迟迟没检测到，超过最大里程自动恢复普通循迹
-             len_shizi = 0;
-             shizi_confirm_cnt = 0;
-             shizi_exit_confirm_cnt = 0;
-             shizi_exit_ready = 0;
-             shizi_entry_lock_until_clear = 1; // 兜底退出后同样等待候选消失，避免超时退出当帧又被重新识别进十字
-       }
-       if(shizi==1)
-       {
-       // printf("十字已检测");
-            const int h = (len_shizi < 3000) ? (119 - 70) : NORMAL_SEARCH_START_ROW; // 刚进入十字前2000步上移搜线防丢线，之后恢复普通搜线起始行
-            g_shizi_corner_idx_debug = -1;  // 固定高度重搜时不再依赖左右拐点索引
-            g_shizi_corner_side_debug = 0;  // 固定高度重搜时不再区分左右来源
-            g_shizi_search_h_debug = h;     // 记录十字固定重搜高度，便于上位机核对当前是否已切入十字固定搜线逻辑
-
-            eight_neighborhood(L_line, &Lnum, R_line, &Rnum, h);
-            cache_raw_track_edges_for_red(); // 十字重搜后也缓存逆透视前原始边线，保证红块贴边排除始终使用原图坐标
-            touxian(L_line,&Lnum);
-            touxian(R_line,&Rnum);
-
-	            Lnum2 = Lnum * 2;
-	            Rnum2 = Rnum * 2;
-
-	            resample_points2(L_line,Lnum,L_out,&Lnum2,3);
-	            resample_points2(R_line,Rnum,R_out,&Rnum2,3);
-	       }
+static void advance_shizi_search_window_distance()
+{
+    if(!g_shizi_search_window.active)
+    {
+        return;
+    }
+    update_shizi_search_window(g_shizi_search_window,
+                                false,
+                                get_encoder_step_abs_sum(),
+                                SHIZI_CONFIRM_FRAMES,
+                                kShiziSearchWindowDistance);
 }
 
+static bool confirm_shizi_search_window_for_frame()
+{
+    if(g_shizi_search_window.active)
+    {
+        return false; // 3000 里程窗口内不读取十字候选，避免同一十字重复触发
+    }
+    const bool raw_candidate = is_shizi_candidate_for_frame();
+    const bool raoxing_blocked = is_raoxing_block_element_detect();
+    const bool candidate = !raoxing_blocked && yuanhuan == 0 && podao == PODAO_NONE && raw_candidate;
+    const bool window_was_active = g_shizi_search_window.active;
+    update_shizi_search_window(g_shizi_search_window,
+                                candidate,
+                                0,
+                                SHIZI_CONFIRM_FRAMES,
+                                kShiziSearchWindowDistance);
+#if SHIZI_DEBUG_PRINT_ENABLE
+    if(raw_candidate)
+    {
+        printf("[十字] 原始候选=%d 有效候选=%d 连续=%d/%d Lnum=%d Rnum=%d angL=%d angR=%d lz=%d yh=%d pd=%d class=%d task=%d\r\n",
+               raw_candidate ? 1 : 0,
+               candidate ? 1 : 0,
+               g_shizi_search_window.confirm_count,
+               SHIZI_CONFIRM_FRAMES,
+               Lnum2,
+               Rnum2,
+               ang_numL,
+               ang_numR,
+               luzhang,
+               yuanhuan,
+               podao,
+               g_class_prepare_active,
+               g_task_mode);
+        fflush(stdout);
+    }
+    if(!window_was_active && g_shizi_search_window.active)
+    {
+        printf("[十字] 已确认：上移搜线 3000 里程\r\n");
+        fflush(stdout);
+    }
+#endif
+    return g_shizi_search_window.active;
+}
 
 //起跑
 
@@ -3903,14 +3760,12 @@ void if_shizi()
 }  
 
 //找边线
-void search_bianxian()
+void search_bianxian(int main_search_start_row)
 
 {
-    const int main_search_start_row = get_main_search_start_row(); // 本帧主搜线起始行：红块正式触发后临时上移，绕行结束后自动恢复
     if(qipao==0) 
     {
         eight_neighborhood(L_line, &Lnum, R_line, &Rnum, main_search_start_row);
-        cache_raw_track_edges_for_red(); // 主搜线后、逆透视前缓存原始边线：红块是否连接边线必须用原图坐标判断
         if(!is_podao_no_perspective_active())
         {
             touxian(L_line,&Lnum);
@@ -3953,7 +3808,6 @@ void search_bianxian()
     else if(qipao==1)
     {
         eight_neighborhood(L_line, &Lnum, R_line, &Rnum, main_search_start_row + 30); // 起跑保护阶段也复用主搜线起点，保证红块触发后的临时上移行为一致
-        cache_raw_track_edges_for_red(); // 起跑保护阶段同样缓存原始边线，避免状态切换时红块贴边判断沿用旧帧边线
         if(!is_podao_no_perspective_active())
         {
             touxian(L_line,&Lnum);
@@ -4049,15 +3903,13 @@ void xunxian_celue()
     const int active_side = get_active_tracking_side(); // 当前真正可用的控制侧：和显示/误差计算保持一致
     static int class_task_yumao_backup = 0;             // 分类绕行预瞄层备份：左/右绕行开始前记录当前正常 yumao，结束时按路障同思路恢复
     static uint8_t class_task_yumao_saved = 0;          // 分类绕行预瞄层是否已备份：避免任务执行期间每帧重复覆盖备份值
-    static uint8_t class_element_state_saved = 0;       // 分类绕行开始时是否已备份圆环/十字状态：绕行结束后恢复原元素状态继续正常出去
+    static uint8_t class_element_state_saved = 0;       // 分类绕行开始时是否已备份圆环状态：绕行结束后恢复原圆环流程
     static int class_yuanhuan_backup = 0;               // 分类绕行前圆环状态备份（0/1/2/3）：单位为状态枚举值，只在分类绕行期间保存
     static int class_dir_yuanhuan_backup = 0;           // 分类绕行前圆环方向备份（1=左圆环，-1=右圆环，0=无）：用于恢复圆环巡线方向
     static int class_suo_backup = 0;                    // 分类绕行前圆环内部锁存备份：恢复状态2前段巡线策略所需
     static int class_yuanhuan_juli_backup = 0;          // 分类绕行前圆环累计里程备份（单位：左右编码器绝对步数和）：避免绕行期间把圆环状态推进过头
     static uint8_t class_yuanhuan_pid_backup = 0;       // 分类绕行前圆环 PID 档标志备份：恢复圆环/普通 PID 档选择
     static uint8_t class_xunji_pid_backup = 1;          // 分类绕行前普通巡线 PID 档标志备份：恢复圆环/普通 PID 档选择
-    static int class_shizi_backup = 0;                  // 分类绕行前十字状态备份（0/1）：绕行结束后继续按十字状态机退出
-    static int class_len_shizi_backup = 0;              // 分类绕行前十字累计里程备份（单位：左右编码器绝对步数和）：避免绕行期间直接超时退出
     g_preview_bias_x = 0;                               // 每帧先清零预瞄点偏置，只有任务/障碍逻辑命中时才施加横向偏移
     g_preview_source_mode = PREVIEW_SOURCE_MID;         // 每帧默认使用中线预瞄点：只有路障/分类绕行时才改成沿单侧边线取点
     if(active_side != 0)
@@ -4066,7 +3918,7 @@ void xunxian_celue()
     }
 
     const bool class_prepare_allowed =
-        (g_class_prepare_active && g_task_mode == TASK_MODE_NONE && luzhang == 0 && yuanhuan == 0 && shizi == 0); // 只在普通巡线等待 NCNN 结果时提前收近预瞄，不抢圆环/路障/十字
+        (g_class_prepare_active && g_task_mode == TASK_MODE_NONE && luzhang == 0 && yuanhuan == 0); // 只在普通巡线等待 NCNN 结果时提前收近预瞄，不抢圆环或路障
     if(class_prepare_allowed && !class_task_yumao_saved)
     {
         class_task_yumao_backup = yumao;        // 准备态首次生效时备份当前预瞄层，结果返回或红块丢失后按统一恢复逻辑还原
@@ -4128,19 +3980,6 @@ void xunxian_celue()
         //printf("圆环3");
         xunxian_dir = -dir_yuanhuan;
     }
-    if(luzhang==1)
-    {
-        xunxian_dir = dir_luzhang; // 路障绕行方向锁定：避免普通巡线侧每帧覆盖路障状态机给出的绕行方向
-        if(dir_luzhang > 0)
-        {
-            g_preview_source_mode = PREVIEW_SOURCE_RIGHT_EDGE; // 路障右绕时沿右边线取预瞄点：恢复沿边线绕行，让车辆贴绕行侧通过
-        }
-        else if(dir_luzhang < 0)
-        {
-            g_preview_source_mode = PREVIEW_SOURCE_LEFT_EDGE; // 路障左绕时沿左边线取预瞄点：与右绕保持对称
-        }
-    }
-
     // 推理完成事件只消费一次：g_infer_done 保持为 1，直到“下一红块触发”时在 ROI 逻辑里清零
     static uint8_t infer_event_consumed = 0;
     if(!g_infer_done)
@@ -4197,8 +4036,6 @@ void xunxian_celue()
             class_yuanhuan_juli_backup = juli;            // 冻结圆环里程，避免分类绕行期间把圆环推进到状态3或直接退出
             class_yuanhuan_pid_backup = yuanhuan_pid;     // 冻结 PID 档选择，恢复圆环/普通档位
             class_xunji_pid_backup = xunji_pid;           // 冻结普通巡线 PID 标志，和 yuanhuan_pid 成对恢复
-            class_shizi_backup = shizi;                   // 冻结十字状态，绕行结束后继续走十字退出逻辑
-            class_len_shizi_backup = len_shizi;           // 冻结十字里程，避免绕行期间直接累计到兜底退出
             class_element_state_saved = 1;
         }
         const bool class_edge_raoxing =
@@ -4260,8 +4097,6 @@ void xunxian_celue()
                 juli = class_yuanhuan_juli_backup;            // 恢复圆环里程，避免分类绕行期间把圆环推进过头
                 yuanhuan_pid = class_yuanhuan_pid_backup;     // 恢复圆环 PID 档标志
                 xunji_pid = class_xunji_pid_backup;           // 恢复普通巡线 PID 档标志
-                shizi = class_shizi_backup;                   // 恢复十字状态，后续继续由十字状态机正常退出
-                len_shizi = class_len_shizi_backup;           // 恢复十字里程，避免分类绕行期间直接触发十字兜底退出
                 class_element_state_saved = 0;
             }
         }
@@ -4383,10 +4218,6 @@ static bool is_curve_ff_speed_allowed_for_frame(bool zebra_should_stop)
     if(zebra_should_stop)
     {
         return false; // 斑马线停车优先级最高：停车帧不参与曲率前馈和误差兜底调速
-    }
-    if(luzhang != 0 || shizi != 0)
-    {
-        return false; // 路障与十字阶段沿用原基础速度链：避免单边线/重搜状态下曲率前馈误把状态切换当成大弯
     }
     if(g_task_mode != TASK_MODE_NONE)
     {
@@ -4544,22 +4375,10 @@ void speed_juece()
         fuya_dutyL1=500;  // 停车时左负压占空比清零：避免电机停了但负压还在工作
         fuya_dutyR1=500;  // 停车时右负压占空比清零：与左侧保持一致
     }
-    else if(luzhang == 1)
-    {
-        speed_act = g_luzhang_fixed_speed; // 路障绕行使用单独固定速度：避免动态速度被路障状态旁路后直接恢复普通高速
-        fuya_dutyL1=fuya_dutyL;
-        fuya_dutyR1=fuya_dutyR;
-    }
     else if((g_task_mode == TASK_MODE_LEFT || g_task_mode == TASK_MODE_RIGHT) &&
             luzhang == 0 && podao == PODAO_NONE)
     {
         speed_act = g_class_raoxing_fixed_speed; // 分类左/右绕行使用独立固定速度；圆环/十字内分类绕行也走同一速度
-        fuya_dutyL1=fuya_dutyL;
-        fuya_dutyR1=fuya_dutyR;
-    }
-    else if(shizi == 1)
-    {
-        speed_act = g_shizi_fixed_speed; // 十字状态使用单独固定速度：不叠加普通动态降速，保证十字内速度稳定且调参入口集中
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
@@ -4569,7 +4388,7 @@ void speed_juece()
         fuya_dutyL1=fuya_dutyL;
         fuya_dutyR1=fuya_dutyR;
     }
-    else if(white_jiansu_flag && !(g_red_slowdown_active && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == PODAO_NONE))
+    else if(white_jiansu_flag && !(g_red_slowdown_active && yuanhuan == 0 && podao == PODAO_NONE))
     {
         speed_act = jiansu_sudu;
         fuya_dutyL1=fuya_dutyL;
@@ -4583,7 +4402,7 @@ void speed_juece()
                                                              aver_Speed_curve,
                                                              g_curve_diff_active_snapshot);
         speed_act = calc_error_sq_dynamic_speed(base_speed, zebra_should_stop);
-        if(g_red_slowdown_active && yuanhuan == 0 && luzhang == 0 && shizi == 0 && podao == PODAO_NONE)
+        if(g_red_slowdown_active && yuanhuan == 0 && podao == PODAO_NONE)
         {
             float slowdown_scale = g_red_slowdown_speed_scale; // 本帧实际使用的红块减速系数：局部限幅，防止调参写出 0~1 范围
             if(slowdown_scale < 0.0f)
@@ -4871,8 +4690,7 @@ void stop_test()
         return;
     }
 
-    // 注意：这里要用“十字状态变量 shizi”，不是函数 if_shizi()
-    if(chujie==0 && luzhang==0 && ifzhi_R==0 && yuanhuan==0 && ifzhi_L==0 && shizi==0)
+    if(chujie==0 && ifzhi_R==0 && yuanhuan==0 && ifzhi_L==0)
     {
         if(Lmidnum2<3 && Rmidnum2<3)
         {
@@ -4950,11 +4768,21 @@ void ImageProcess(PIDController& pid)
         if_banmaxian(); // 坡道状态禁止判断斑马线：坡道只保留状态机、速度和误差清零，不让其他元素抢状态
     }
     if_podao();
-    search_bianxian();
+    advance_shizi_search_window_distance();
+    const int normal_search_start_row = get_main_search_start_row();
+    const int search_start_row = select_shizi_search_start_row(
+        g_shizi_search_window.active,
+        normal_search_start_row,
+        kShiziSearchStartRow);
+    search_bianxian(search_start_row);
     if_qipao(); // 起跑/跨线保护按累计编码器里程释放：允许车辆离开当前斑马线后识别下一条
+    if(confirm_shizi_search_window_for_frame())
+    {
+        search_bianxian(kShiziSearchStartRow); // 确认十字的同一帧立即用正常链按上移行重搜并裁拐点
+    }
+    debug_print_luzhang_width(); // 独立于路障、分类和坡道状态，每帧搜线完成后都输出当前预瞄层路宽
     if(podao == PODAO_NONE)
     {
-        if_shizi(); 
         if_yuanhuan();
     }
     apply_track_pid_profile(select_track_pid_profile_for_frame()); // 每帧按当前元素状态切到普通巡线/圆环参数档：新角速度环参数也一并跟随切换
@@ -5115,108 +4943,6 @@ static RedEdgeScanConfig make_red_edge_scan_config_160()
     };
 }
 
-static bool is_pure_red_pixel_bgr(const cv::Vec3b& pixel)
-{
-    const int b = pixel[0]; // 当前像素 B 通道值（0~255）：OpenCV 默认 BGR 排列
-    const int g = pixel[1]; // 当前像素 G 通道值（0~255）：用于排除偏黄/偏白区域
-    const int r = pixel[2]; // 当前像素 R 通道值（0~255）：红块必须达到该通道下限
-    return is_red_pixel_basic_bgr(b, g, r, RED_PURE_R_MIN, RED_PURE_G_MAX, RED_PURE_B_MAX);
-}
-
-static bool is_red_near_binary_edge(const cv::Mat& src_bgr, int edge_x, int edge_y)
-{
-    if(src_bgr.empty())
-    {
-        return false;
-    }
-
-    if(edge_x < 0 || edge_x >= src_bgr.cols || edge_y < 2 || edge_y >= src_bgr.rows)
-    {
-        return false; // 只检查“白-黑-黑”里的两个黑点，边界不足时不做越界访问
-    }
-
-    const cv::Vec3b* black_row_1 = src_bgr.ptr<cv::Vec3b>(edge_y - 1); // 第一个黑点原图行（单位：像素行）：对应二值白黑跳变后的第一行黑点
-    const cv::Vec3b* black_row_2 = src_bgr.ptr<cv::Vec3b>(edge_y - 2); // 第二个黑点原图行（单位：像素行）：用于确认连续黑点确实来自红块
-    return is_pure_red_pixel_bgr(black_row_1[edge_x]) ||
-           is_pure_red_pixel_bgr(black_row_2[edge_x]); // 两个黑点任意一个为纯红就算有效红块边界，减少边缘错位导致的漏检
-}
-
-static int get_red_edge_connected_side(int edge_x, int edge_y);
-
-static bool is_red_edge_connected_to_track_edge(int edge_x, int edge_y)
-{
-#if RED_EDGE_REJECT_TRACK_CONNECTED
-    return get_red_edge_connected_side(edge_x, edge_y) != 0; // 分类红块排除只判断当前红点是否贴近任意原始边线，避免红色路障误触发推理
-#else
-    (void)edge_x;
-    (void)edge_y;
-    return false;
-#endif
-}
-
-static int get_red_edge_connected_side(int edge_x, int edge_y)
-{
-    const int x_gap_limit = (RED_EDGE_TRACK_CONNECT_X_GAP > 0) ? RED_EDGE_TRACK_CONNECT_X_GAP : 0; // 横向贴边阈值（单位：像素列）：局部限幅，避免异常配置导致负阈值
-    const int y_gap_limit = (RED_EDGE_TRACK_CONNECT_Y_GAP > 0) ? RED_EDGE_TRACK_CONNECT_Y_GAP : 0; // 纵向贴边阈值（单位：像素行）：只比较候选点附近边线
-    for(int i = 0; i < Lnum_raw_for_red; i++)
-    {
-        const int lx = (int)(L_line_raw_for_red[i][0] + 0.5f); // 左原始边线当前点 x（单位：像素列）：使用 touxian() 前坐标，与红色跳变点同一坐标系
-        const int ly = (int)(L_line_raw_for_red[i][1] + 0.5f); // 左原始边线当前点 y（单位：像素行）：用于判断是否为同一高度附近的连接
-        if(std::abs(ly - edge_y) <= y_gap_limit && std::abs(lx - edge_x) <= x_gap_limit)
-        {
-            return 1; // 红点贴近左边线：按左侧路障处理，方向给 1
-        }
-    }
-    for(int i = 0; i < Rnum_raw_for_red; i++)
-    {
-        const int rx = (int)(R_line_raw_for_red[i][0] + 0.5f); // 右原始边线当前点 x（单位：像素列）：使用 touxian() 前坐标，与红色跳变点同一坐标系
-        const int ry = (int)(R_line_raw_for_red[i][1] + 0.5f); // 右原始边线当前点 y（单位：像素行）：用于判断是否为同一高度附近的连接
-        if(std::abs(ry - edge_y) <= y_gap_limit && std::abs(rx - edge_x) <= x_gap_limit)
-        {
-            return -1; // 红点贴近右边线：按右侧路障处理，方向给 -1
-        }
-    }
-    return 0; // 未发现红色跳变点连接当前原始边线
-}
-
-static int get_track_width_at_y_from_raw_edges(int y)
-{
-    if(y < 0 || y >= LCDH)
-    {
-        return -1;
-    }
-
-    int left_x = -1;
-    int right_x = -1;
-    int best_left_y_gap = 1000;
-    int best_right_y_gap = 1000;
-    for(int i = 0; i < Lnum_raw_for_red; i++)
-    {
-        const int ly = (int)(L_line_raw_for_red[i][1] + 0.5f);
-        const int y_gap = std::abs(ly - y);
-        if(y_gap <= RED_EDGE_TRACK_CONNECT_Y_GAP && y_gap < best_left_y_gap)
-        {
-            left_x = (int)(L_line_raw_for_red[i][0] + 0.5f);
-            best_left_y_gap = y_gap;
-        }
-    }
-    for(int i = 0; i < Rnum_raw_for_red; i++)
-    {
-        const int ry = (int)(R_line_raw_for_red[i][1] + 0.5f);
-        const int y_gap = std::abs(ry - y);
-        if(y_gap <= RED_EDGE_TRACK_CONNECT_Y_GAP && y_gap < best_right_y_gap)
-        {
-            right_x = (int)(R_line_raw_for_red[i][0] + 0.5f);
-            best_right_y_gap = y_gap;
-        }
-    }
-    if(left_x < 0 || right_x < 0)
-    {
-        return -1;
-    }
-    return std::abs(right_x - left_x);
-}
-
 static constexpr float kRedRoiAngleScale = 1.5f;        // 分类 ROI 角度放大：只在红块上沿斜率足够明显时增强斜放目标的贴合度
 static constexpr float kRedRoiAngleScaleMinDeg = 10.0f; // 小于该角度不放大，避免近水平目标被噪声带歪
 static constexpr int kRedEdgeLineMinPoints = 5;          // 分类 ROI 边沿拟合最少有效列数：过滤细碎红线
@@ -5250,13 +4976,6 @@ static bool build_red_trigger_component_from_boundary(const cv::Mat& src_bgr,
         if(x < 0 || x >= src_bgr.cols || x >= CAMERA_FRAME_W || y < 0 || y >= src_bgr.rows)
         {
             continue;
-        }
-
-        const int track_edge_x = clip((int)(x * scan_cfg.track_scale_x + 0.5f), 0, LCDW - 1);
-        const int track_edge_y = clip((int)(y * scan_cfg.track_scale_y + 0.5f), 0, LCDH - 1);
-        if(is_red_edge_connected_to_track_edge(track_edge_x, track_edge_y))
-        {
-            return false;
         }
 
         column_seen[x] = 1;
@@ -5420,80 +5139,6 @@ static bool find_red_boundary_trigger_component(const cv::Mat& src_bgr,
         }
     }
     return false;
-}
-
-static int find_luzhang_red_connected_dir()
-{
-    if(frame2.empty())
-    {
-        return 0; // 当前没有有效彩色图时不允许进入路障，避免只靠二值跳变误判
-    }
-
-    const int scan_start_y = clip(RED_EDGE_SCAN_START_Y, RED_EDGE_BLACK_RUN_MIN, frame2.rows - 1); // 路障红色连边线扫描起始行（单位：像素行）：复用红块扫描范围
-    const int scan_top_y = RED_EDGE_BLACK_RUN_MIN;                                                 // 扫描最上边界（单位：像素行）：保留连续黑点检查空间
-    const int scan_x0 = clip(RED_EDGE_SCAN_X_MIN, 1, frame2.cols - 2);                              // 扫描左列（单位：像素列）：复用红块扫描范围，减少算力
-    const int scan_x1 = clip(RED_EDGE_SCAN_X_MAX, scan_x0, frame2.cols - 2);                        // 扫描右列（单位：像素列）：复用红块扫描范围，减少算力
-    const int black_run_min = (RED_EDGE_BLACK_RUN_MIN > 1) ? RED_EDGE_BLACK_RUN_MIN : 1;            // 连续黑点确认长度（单位：像素行）：与分类红块保持一致
-    const int y_min = clip(LUZHANG_RED_CONNECTED_Y_MIN, 0, frame2.rows - 1);                        // 路障确认纵坐标阈值（单位：像素行）：最终用最大红点 y 与它比较
-    int max_connected_y = -1;                                                                       // 本帧红色连边线点最大 y（单位：像素行）：越大越靠近车
-    int max_connected_side = 0;                                                                     // 最大 y 对应的连接侧：1=左边线，-1=右边线，0=未命中
-
-    for(int x = scan_x0; x <= scan_x1; x++)
-    {
-        int column_scan_start_y = scan_start_y; // 当前列起扫行（单位：像素行）：路障只找红色连边线，保持从底部附近向上扫描
-        if(Pixle[column_scan_start_y][x] == 0)
-        {
-            if(column_scan_start_y <= scan_top_y || Pixle[column_scan_start_y - 1][x] == 0)
-            {
-                continue; // 起点和上一行都是黑色：当前列没有稳定白黑跳变起点，直接换下一列
-            }
-            column_scan_start_y--; // 起点黑但上一行是白：上移 1 行兼容边缘抖动
-        }
-
-        for(int y = column_scan_start_y; y >= scan_top_y; y--)
-        {
-            if(Pixle[y][x] == 0)
-            {
-                continue; // 当前不是白点，不能作为“白黑黑”的白侧边界
-            }
-
-            bool black_run_ok = true; // 白点上方是否满足连续黑点：过滤二值噪声
-            for(int k = 1; k <= black_run_min; k++)
-            {
-                if((y - k) < 0 || Pixle[y - k][x] != 0)
-                {
-                    black_run_ok = false;
-                    break;
-                }
-            }
-            if(!black_run_ok)
-            {
-                continue;
-            }
-
-            if(is_red_near_binary_edge(frame2, x, y))
-            {
-                const int side = get_red_edge_connected_side(x, y); // 路障唯一确认条件：红色白黑跳变点必须贴近左/右原始边线
-                if(side != 0)
-                {
-                    if(y > max_connected_y)
-                    {
-                        max_connected_y = y;      // 记录本帧最靠近车的红色连边线点，后面统一用最大纵坐标判断是否进路障
-                        max_connected_side = side; // 路障左右方向跟随最大纵坐标红点连接的边线
-                    }
-                }
-            }
-            break; // 每列只取第一个白黑跳变点，和分类红块扫描保持低算力方式一致
-        }
-    }
-
-    if(max_connected_y <= y_min)
-    {
-        return 0; // 只有最大红点纵坐标超过阈值才进入路障，防止远处红色贴边过早触发
-    }
-
-    const int connected_width = get_track_width_at_y_from_raw_edges(max_connected_y);
-    return (connected_width >= 0 && connected_width <= 20) ? max_connected_side : 0; // 路障红点附近路宽必须压到 20 以内才允许触发
 }
 
 static void clear_red_roi_cache_and_preview()
@@ -5699,7 +5344,7 @@ static void update_red_roi_cache_and_preview()
         clear_red_roi_cache_and_preview(); // 当前帧彩色图为空时才整包清空，避免继续沿用旧 ROI
         return;
     }
-    if(luzhang != 0 || podao != PODAO_NONE)
+    if(is_red_task_blocked_by_luzhang(luzhang) || podao != PODAO_NONE)
     {
         g_red_slowdown_active = 0;          // 路障/坡道状态下不允许红块提前减速抢控制：避免分类链干扰高优先级元素
         g_red_slowdown_hold_distance = 0;   // 高优先级元素接管后提前减速立即结束：后续速度由对应固定速度接管
