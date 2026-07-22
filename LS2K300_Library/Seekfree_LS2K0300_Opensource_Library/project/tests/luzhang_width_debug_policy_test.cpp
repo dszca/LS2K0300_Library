@@ -14,16 +14,16 @@ int main()
     assert(fixed_point_available.valid);
     assert(fixed_point_available.width == 31);
 
-    const LuzhangWidthDebugSample point_15_available = make_luzhang_width_debug_sample(
-        16, 16, 48, 79);
-    assert(point_15_available.valid);
+    const LuzhangWidthDebugSample point_20_unavailable = make_luzhang_width_debug_sample(
+        20, 21, 48, 79);
+    assert(!point_20_unavailable.valid);
 
     const LuzhangWidthDebugSample invalid_left = make_luzhang_width_debug_sample(
-        15, 16, 48, 79);
+        20, 21, 48, 79);
     assert(!invalid_left.valid);
 
     const LuzhangWidthDebugSample invalid_right = make_luzhang_width_debug_sample(
-        16, 15, 48, 79);
+        21, 20, 48, 79);
     assert(!invalid_right.valid);
 
     return 0;

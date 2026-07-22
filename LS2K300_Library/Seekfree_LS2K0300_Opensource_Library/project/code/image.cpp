@@ -8,12 +8,17 @@
 #include "image.h"
 #include "luzhang_trigger.hpp"
 #include "luzhang_width_debug_policy.hpp"
+#include "podao_trigger_cooldown.hpp"
 #include "pid_select.h"
 #include "shizi_search_policy.hpp"
 #include "short_midline_preview_policy.hpp"
 #include "track_error_limit.hpp"
+#include "zebra_raoxing_stop_policy.hpp"
+#include "zebra_red_stop_policy.hpp"
+#include "round_state2_exit_seed_policy.hpp"
 #include "curve_pid_hysteresis.hpp"
 #include "red_boundary_trigger.hpp"
+#include "red_edge_luzhang_policy.hpp"
 #include "red_trigger_component.hpp"
 #include "Rot.h" // 逆透视函数声明：优先复用 Rot.c 中的映射表与矩阵实现
 #include "seekfree_assistant_tcp_debug.hpp"
@@ -69,7 +74,7 @@ int g_red_lower_edge_x[2] = {0, 0};              // 原始红块下沿线左右�
 int g_red_lower_edge_y[2] = {0, 0};              // 原始红块下沿线左右端点 y（基于 320x240 原图坐标系）
 volatile sig_atomic_t g_runtime_shutdown_requested = 0; // 运行时退出请求标志：SIGTERM/SIGINT 只负责置位，避免在信号处理里直接做硬件释放
 static uint8_t g_runtime_shutdown_done = 0;            // 统一安全停机是否已执行完成：防止 stop/restart 边界下重复 stop PIT 或重复释放摄像头
-int g_red_slowdown_enable = 1; // 红块提前减速总开关：1=允许 RGB 红色连通块达到阈值后压低普通巡线速度，0=只触发分类不提前减速
+int g_red_slowdown_enable = 0; // 红块提前减速总开关：1=始终允许红色减速，0=只在斑马线计数大于 2 后允许
 
 // 分类任务模式：由推理结果映射而来，优先级高于普通循迹
 enum
@@ -81,6 +86,7 @@ enum
 };
 volatile uint8_t g_task_mode = TASK_MODE_NONE;  // 当前分类任务模式
 volatile int g_task_progress = 0;               // 当前任务已执行里程（编码器累计）
+uint8_t g_class_detour_enable = 0;              // 分类绕行总开关：0=识别保留但不接管循迹，1=武器/补给按原策略左右绕行
 int g_preview_bias_x = 0;                       // 预瞄点横向偏移量（单位：像素，仅作用于控制/显示的预瞄点，不改动整条中线数组）
 
 enum
@@ -179,7 +185,7 @@ void update_big_class_flags(int big_class, float confidence)
         g_infer_done = 1;
         g_infer_lock = 1;
         g_class_prepare_active = 0; // 高置信结果已返回，准备态结束，后续直接由分类任务模式控制预瞄与绕行方向
-        g_task_mode = TASK_MODE_LEFT; // 武器类立即进入左绕：避免等 xunxian_celue() 下一轮再消费事件导致控制点滞后一帧
+        g_task_mode = classification_detour_mode(g_class_detour_enable != 0, big_class); // 识别始终保留，是否左右绕行只由独立开关决定
         g_task_progress = 0;
         g_red_slowdown_active = 0; // 模型已置左绕标志，提前减速任务完成，后续速度交给分类绕行固定速度
         g_red_slowdown_hold_distance = 0; // 清空本轮红块减速保持里程：防止分类绕行结束后继续沿用旧减速状态
@@ -193,7 +199,7 @@ void update_big_class_flags(int big_class, float confidence)
         g_infer_done = 1;
         g_infer_lock = 1;
         g_class_prepare_active = 0; // 高置信结果已返回，准备态结束，后续直接由分类任务模式控制预瞄与绕行方向
-        g_task_mode = TASK_MODE_RIGHT; // 补给类立即进入右绕：减少“指令已下达但控制点还没反应”的等待
+        g_task_mode = classification_detour_mode(g_class_detour_enable != 0, big_class); // 关闭绕行时仍保留分类结果，但普通循迹不被任务接管
         g_task_progress = 0;
         g_red_slowdown_active = 0; // 模型已置右绕标志，提前减速任务完成，后续速度交给分类绕行固定速度
         g_red_slowdown_hold_distance = 0; // 清空本轮红块减速保持里程：防止分类绕行结束后继续沿用旧减速状态
@@ -311,8 +317,9 @@ uint8_t g_podao_enable = 1; // 坡道检测总开关：1=允许 DL1X 触发坡�
 int g_podao_tof_enter_min = 20; // 坡道触发 TOF 原始距离下限（单位：DL1X in_distance_raw 原始值）：低于该值按无效读数处理
 int g_podao_tof_enter_max = 700; // 坡道触发 TOF 原始距离上限（单位：DL1X in_distance_raw 原始值）：距离落在[min,max]并连续满足才认为检测到坡道
 int g_podao_tof_confirm_frames = 3; // 坡道 TOF 连续确认帧数（单位：图像帧）：越大越抗误触发，但进入坡道会更晚
+int g_podao_trigger_cooldown_distance = 10000; // 一次完整坡道结束后的再次触发冷却里程（单位：左右编码器绝对步数和）
 int g_podao_detect_distance = 1500; // 检测到坡道后的过渡里程（单位：左右编码器绝对步数和）：达到后切入“在坡道上”状态
-int g_podao_on_distance = 6000; // 坡道上保持里程（单位：左右编码器绝对步数和）：达到后进入结束坡道恢复段
+int g_podao_on_distance = 8000; // 坡道上保持里程（单位：左右编码器绝对步数和）：达到后进入结束坡道恢复段
 int g_podao_end_distance = 500; // 结束坡道恢复段里程（单位：左右编码器绝对步数和）：达到后恢复正常逆透视
 int g_podao_min_edge_points = 6; // 坡道左右边线平均生成中线所需最少点数（单位：重采样点）：不足时回退到原中线生成函数
 int g_podao_preview_yumao = 20; // 坡道状态专用预瞄点索引（单位：重采样中线点序号）：只在坡道非逆透视状态下替代普通 yumao
@@ -391,11 +398,11 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.05f,   // I_gyro//0.01
     3.5f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
-    34,     // yumao，//28
+    32,     // yumao，//28
     0.1f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    85.0f, // aver_Speed
+    90.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -565,6 +572,9 @@ static int get_active_tracking_side();
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，值越大越省 CPU 但触发越慢
+#endif
+#ifndef LUZHANG_RED_EDGE_CONNECT_GAP
+#define LUZHANG_RED_EDGE_CONNECT_GAP 4 // 红点逆透视后与 L_out/R_out 边线的最大连接间隙（单位：逆透视坐标像素）
 #endif
 
 // 轻量级预处理开关，保持 10ms 周期预算
@@ -1736,6 +1746,7 @@ uint8_t lw=120;//长度，y坐标
 int Dir[8][2] = { {0,-1},{1,-1},{1,0},{1,1},{0,1},{-1,1},{-1,0},{-1,-1} };
 float L_line[100][2];
 float R_line[100][2];
+static uint8_t g_red_edge_connected_this_frame = 0; // 红色连接边线帧标记：该帧直接按路障处理，不进红块识别
 float L_out[100][2];
 float R_out[100][2];
 float Mid_line[100][2];
@@ -1744,6 +1755,52 @@ int Lnum2;
 int L_amount = 100, R_amount = 100;  //左右边界搜点时最多允许的点
 int Lnum, Rnum;
 float rood_wid = 40;//赛道宽度（逆透视后初值，后续由动态宽度低通更新）
+
+static bool post_ipm_track_edge_has_connected_red(const float edge[][2], int edge_count)
+{
+    if(frame2.empty() || frame2.type() != CV_8UC3 || edge == nullptr || edge_count <= 0)
+    {
+        return false;
+    }
+    const int gap = (LUZHANG_RED_EDGE_CONNECT_GAP >= 0) ? LUZHANG_RED_EDGE_CONNECT_GAP : 0;
+    const float max_dist_sq = (float)gap * (float)gap;
+    for(int y = 0; y < frame2.rows; y++)
+    {
+        const cv::Vec3b* row = frame2.ptr<cv::Vec3b>(y);
+        for(int x = 0; x < frame2.cols; x++)
+        {
+            const cv::Vec3b& pixel = row[x];
+            if(!is_red_pixel_candidate_bgr(pixel[0], pixel[1], pixel[2],
+                                           RED_PURE_R_MIN, RED_PURE_G_MAX, RED_PURE_B_MAX))
+            {
+                continue;
+            }
+
+            const float ipm_x = Xrot_point((uint8)x, (uint8)y);
+            const float ipm_y = Yrot_point((uint8)x, (uint8)y);
+            if(ipm_x < 0.0f || ipm_x >= (float)LCDW || ipm_y < 0.0f || ipm_y >= (float)LCDH)
+            {
+                continue;
+            }
+            for(int i = 0; i < edge_count; i++)
+            {
+                const float dx = ipm_x - edge[i][0];
+                const float dy = ipm_y - edge[i][1];
+                if(dx * dx + dy * dy <= max_dist_sq)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+static bool has_red_connected_to_track_edge()
+{
+    return post_ipm_track_edge_has_connected_red(L_out, Lnum2) ||
+           post_ipm_track_edge_has_connected_red(R_out, Rnum2);
+}
 
 static int get_common_seed_hig()
 {
@@ -2445,8 +2502,9 @@ void eight_neighborhood(float L_line[][2], int* Lnum, float R_line[][2], int* Rn
             break;
         }
 
-        const float seed_pair_x_gap = fabsf(R_line[0][0] - L_line[0][0]); // 左右起点横向距离：只用 160x120 搜线坐标，不参与红块 320 坐标映射
-        if(seed_pair_x_gap >= EDGE_SEED_PAIR_MIN_X_GAP)
+        if(!should_rescan_seed_pair(L_line[0][0],
+                                    R_line[0][0],
+                                    EDGE_SEED_PAIR_MIN_X_GAP))
         {
             break;
         }
@@ -3151,6 +3209,11 @@ static void print_round2_error_debug(float final_error_px, const char* source_ta
 int banmacishu = 0;
 int qipao = 0;
 int qipaojuli = 0;
+volatile uint8_t g_zebra_first_recognition_stop_active = 0; // 斑马线计数大于 2 后首次达到红块识别阈值即锁定停车；只改速度目标，不清 PWM
+int g_zebra_raoxing_stop_threshold = 1; // 第二条斑马线后，左/右绕行标志置位达到该次数时停车
+static ZebraRaoxingStopState g_zebra_raoxing_stop_state = {false, 0, 0, false};
+uint8_t g_zebra_shizi_stop_enable = 0; // 第二条斑马线后遇十字停车开关：默认关闭
+uint8_t g_zebra_yuanhuan_stop_enable = 0; // 第二条斑马线后遇圆环停车开关：默认关闭
 
 int luzhang = 0;
 int luzhangjuli = 0;
@@ -3170,6 +3233,7 @@ int pochang = 0;
 int poyanshi = 0;
 int podao_tof_distance = 0; // 最近一次坡道 TOF 原始距离读数（单位：DL1X in_distance_raw 原始值）：用于调试阈值，不参与其他状态机
 uint8_t g_podao_no_perspective = 0; // 坡道非逆透视标志：1=本帧搜线跳过 touxian()，并优先用左右边线平均生成中线
+static PodaoTriggerCooldown g_podao_trigger_cooldown = {false, 0};
 
 int beep_flag = 0;
 int g_beep_hold_frames = 0; // 蜂鸣器保持帧数（单位：图像帧）：元素触发后维持若干帧高电平，避免报警声太短听不见
@@ -3289,6 +3353,14 @@ static void if_podao()
     if(podao == PODAO_NONE)
     {
         g_podao_no_perspective = 0; // 未进入坡道前仍走原逆透视流程
+        update_podao_trigger_cooldown(g_podao_trigger_cooldown,
+                                      get_encoder_step_abs_sum(),
+                                      g_podao_trigger_cooldown_distance);
+        if(g_podao_trigger_cooldown.active)
+        {
+            poyanshi = 0; // 冷却期间不累计 TOF 候选，满 10000 里程后才允许下一次坡道触发
+            return;
+        }
         if(!is_podao_entry_allowed_for_frame())
         {
             poyanshi = 0; // 当前不是普通巡线窗口时不累计 TOF 确认帧，避免元素状态结束后误触发
@@ -3332,6 +3404,7 @@ static void if_podao()
     {
         trigger_beep_event(12, "坡道结束"); // 出坡道并恢复正常逆透视前蜂鸣器响一次：用于确认坡道状态机已经走完
         reset_podao_state(); // 坡道结束缓冲里程走完后，下一帧恢复 touxian() 逆透视和原中线生成
+        g_podao_trigger_cooldown = {true, 0}; // 一次完整坡道结束后开始冷却，避免立即对同一坡道重复触发
     }
 }
 
@@ -3514,6 +3587,38 @@ static void debug_print_luzhang_width()
 #endif
 }
 
+static bool enter_passive_luzhang_state()
+{
+    if(luzhang != 0 || g_luzhang_detect_block_after_raoxing_active)
+    {
+        return false;
+    }
+
+    luzhang = 1;
+    luzhangjuli = 0;
+    dir_luzhang = 0;
+    reset_classification_runtime_state(); // 红色贴边默认路障：清掉红块准备、推理和绕行任务，不进入识别链
+    return true;
+}
+
+static void handle_red_edge_connection_as_luzhang()
+{
+    g_red_edge_connected_this_frame = has_red_connected_to_track_edge() ? 1 : 0;
+    if(!g_red_edge_connected_this_frame)
+    {
+        return;
+    }
+
+    reset_classification_runtime_state(); // 即使当前在路障冷却中，红色贴边也不允许落入红块识别/分类
+    if(should_enter_luzhang_for_red_edge_connection(true,
+                                                     podao != PODAO_NONE,
+                                                     luzhang != 0,
+                                                     g_luzhang_detect_block_after_raoxing_active != 0))
+    {
+        enter_passive_luzhang_state();
+    }
+}
+
 void if_luzhang()
 {
    // printf("3");
@@ -3521,7 +3626,7 @@ void if_luzhang()
     if(luzhang==1)
     {
         luzhangjuli += get_encoder_step_abs_sum(); // 被动路障状态只累计屏蔽里程，不改循迹或速度
-        if(luzhangjuli>=4000)
+        if(luzhangjuli>=6000)
         {
             luzhang=0;
             luzhangjuli=0;
@@ -3562,15 +3667,7 @@ void if_luzhang()
     {
         return;
     }
-    luzhang = 1;                                 // 进入被动路障屏蔽状态：后续只按里程退出，不改变循迹和速度
-    luzhangjuli = 0;
-    dir_luzhang = 0;
-    g_red_slowdown_active = 0;
-    g_red_slowdown_hold_distance = 0;
-    g_red_infer_ready_cache = 0;
-    g_red_roi64_cache.release();
-    g_red_roi_preview_active = 0;
-    g_class_prepare_active = 0;
+    enter_passive_luzhang_state(); // 普通几何判据也复用同一被动路障入口，统一清掉识别链
 }
 //圆环
 void if_yuanhuan()
@@ -3632,6 +3729,20 @@ void if_yuanhuan()
         if(yuanhuan==2)
         { 
         juli += get_encoder_step_abs_sum(); // 圆环内部同样按绝对里程累计，保证状态2->3切换稳定
+        if(should_exit_round_state2_on_straight(yuanhuan,
+                                                 juli,
+                                                 ifzhi_L == 1,
+                                                 ifzhi_R == 1))
+        {
+            yuanhuan = 0; // 圆环2已超过 3000 里程且出现直线，直接恢复普通巡线，不再进入状态3
+            dir_yuanhuan = 0;
+            suo = 0;
+            juli = 0;
+            yanshi = 0;
+            yuanhuan_pid = 0;
+            xunji_pid = 1;
+            return;
+        }
         int round_state3_opposite_edge_pts = 0; // 当前帧用于状态2->3判定的反方向边线点数：左圆环看右边线 Rnum2，右圆环看左边线 Lnum2
         if(dir_yuanhuan == 1)
         {
@@ -3710,34 +3821,15 @@ static bool confirm_shizi_search_window_for_frame()
     const bool raw_candidate = is_shizi_candidate_for_frame();
     const bool raoxing_blocked = is_raoxing_block_element_detect();
     const bool candidate = !raoxing_blocked && yuanhuan == 0 && podao == PODAO_NONE && raw_candidate;
-    const bool window_was_active = g_shizi_search_window.active;
     update_shizi_search_window(g_shizi_search_window,
                                 candidate,
                                 0,
                                 SHIZI_CONFIRM_FRAMES,
                                 kShiziSearchWindowDistance);
 #if SHIZI_DEBUG_PRINT_ENABLE
-    if(raw_candidate)
+    if(g_shizi_search_window.active)
     {
-        printf("[十字] 原始候选=%d 有效候选=%d 连续=%d/%d Lnum=%d Rnum=%d angL=%d angR=%d lz=%d yh=%d pd=%d class=%d task=%d\r\n",
-               raw_candidate ? 1 : 0,
-               candidate ? 1 : 0,
-               g_shizi_search_window.confirm_count,
-               SHIZI_CONFIRM_FRAMES,
-               Lnum2,
-               Rnum2,
-               ang_numL,
-               ang_numR,
-               luzhang,
-               yuanhuan,
-               podao,
-               g_class_prepare_active,
-               g_task_mode);
-        fflush(stdout);
-    }
-    if(!window_was_active && g_shizi_search_window.active)
-    {
-        printf("[十字] 已确认：上移搜线 3000 里程\r\n");
+        printf("十字检测到十字\r\n");
         fflush(stdout);
     }
 #endif
@@ -3986,16 +4078,21 @@ void xunxian_celue()
     {
         infer_event_consumed = 0;
     }
+    if(!g_class_detour_enable)
+    {
+        g_task_mode = TASK_MODE_NONE; // 绕行关闭时主动清掉可能残留的左右任务，识别事件仍可继续输出
+        g_task_progress = 0;
+    }
     if(g_infer_done && !infer_event_consumed)
     {
         // 大类 -> 任务模式映射（可按实际赛规调整）
         if(g_flag_weapon)
         {
-            g_task_mode = TASK_MODE_LEFT;      // 武器类：左绕行
+            g_task_mode = classification_detour_mode(g_class_detour_enable != 0, 0); // 关闭绕行时只记录识别结果，不切单边线控制
         }
         else if(g_flag_supply)
         {
-            g_task_mode = TASK_MODE_RIGHT;     // 补给类：右绕行
+            g_task_mode = classification_detour_mode(g_class_detour_enable != 0, 1); // 关闭绕行时只记录识别结果，不切单边线控制
         }
         else if(g_flag_vehicle)
         {
@@ -4106,6 +4203,13 @@ void xunxian_celue()
         yumao = class_task_yumao_backup;               // 若分类任务已被其他高优先级元素抢占或提前清空，也要把 yumao 兜底恢复
         class_task_yumao_saved = 0;
     }
+
+    const int detour_mode = (g_task_mode == TASK_MODE_LEFT) ? 1 :
+                            ((g_task_mode == TASK_MODE_RIGHT) ? 2 : 0);
+    update_zebra_raoxing_stop_state(g_zebra_raoxing_stop_state,
+                                    banmacishu,
+                                    detour_mode,
+                                    g_zebra_raoxing_stop_threshold);
 
 }
 
@@ -4361,6 +4465,11 @@ static float calc_error_sq_dynamic_speed(float base_speed, bool zebra_should_sto
 //速度决策
 void speed_juece()
 {
+    if(g_zebra_first_recognition_stop_active)
+    {
+        speed_act = 0; // 斑马线后首次识别阈值停车：仅下发 0 速度目标，保留当前 PWM/负压输出状态
+        return;
+    }
     if(g_red_trigger_pid_brake_active)
     {
         speed_act=0;      // 红块刹停调试：图像线程持续给速度环 0 目标，程序继续跑图像/推理但车辆不再恢复速度
@@ -4368,7 +4477,16 @@ void speed_juece()
         fuya_dutyR1=500;  // 右侧停车值同步维护，保持状态变量一致
         return;
     }
-    const bool zebra_should_stop = (banmacishu >= 2); // 斑马线累计到第 2 次后停车并保持：第 1 条只进入跨线保护，避免起跑线误停
+    const ZebraElementStopConfig zebra_element_stop_config = {
+        g_zebra_shizi_stop_enable != 0,
+        g_zebra_yuanhuan_stop_enable != 0
+    };
+    const bool zebra_element_should_stop = should_stop_after_zebra_for_element(
+        banmacishu,
+        g_shizi_search_window.active,
+        yuanhuan != 0,
+        zebra_element_stop_config);
+    const bool zebra_should_stop = g_zebra_raoxing_stop_state.stop || zebra_element_should_stop; // 第二条斑马线后可按绕行计数、十字或圆环三种独立条件停车
     if(chujie == 1 || zebra_should_stop)
     { 
         speed_act=0;    // 出界或斑马线停车时清零目标速度：恢复正常安全停车逻辑
@@ -4781,6 +4899,10 @@ void ImageProcess(PIDController& pid)
         search_bianxian(kShiziSearchStartRow); // 确认十字的同一帧立即用正常链按上移行重搜并裁拐点
     }
     debug_print_luzhang_width(); // 独立于路障、分类和坡道状态，每帧搜线完成后都输出当前预瞄层路宽
+    if(podao == PODAO_NONE)
+    {
+        handle_red_edge_connection_as_luzhang(); // 红色贴逆透视后边线时直接按路障处理，不进入红块识别
+    }
     if(podao == PODAO_NONE)
     {
         if_yuanhuan();
@@ -5325,7 +5447,7 @@ static void trigger_red_pid_brake_debug()
 #endif
 }
 
-static void update_red_roi_cache_and_preview()
+[[maybe_unused]] static void update_red_roi_cache_and_preview()
 {
     static int red_streak = 0;
     static int red_miss_streak = 0;       // 红块连续丢失计数：只有连续丢失达到阈值才真正判定“红块消失”
@@ -5342,6 +5464,11 @@ static void update_red_roi_cache_and_preview()
         g_red_slowdown_hold_distance = 0; // 图像异常时清空红块减速保持里程：下一次正常采集重新开始计数
         red_slowdown_timeout_lock = false; // 图像异常视为本轮红块结束，下次恢复采集允许重新触发减速
         clear_red_roi_cache_and_preview(); // 当前帧彩色图为空时才整包清空，避免继续沿用旧 ROI
+        return;
+    }
+    if(g_red_edge_connected_this_frame)
+    {
+        reset_classification_runtime_state(); // 红色贴逆透视后边线默认路障，即使处于路障冷却期也不进入识别/分类
         return;
     }
     if(is_red_task_blocked_by_luzhang(luzhang) || podao != PODAO_NONE)
@@ -5374,7 +5501,9 @@ static void update_red_roi_cache_and_preview()
     {
         trigger_comp = red_component;
     }
-    if(!g_red_slowdown_enable)
+    const bool red_slowdown_enabled =
+        is_red_slowdown_enabled_for_zebra(g_red_slowdown_enable != 0, banmacishu);
+    if(!red_slowdown_enabled)
     {
         slowdown_comp.valid = false;     // 关闭红块提前减速时只屏蔽减速，分类仍可使用同一红色连通块生成 ROI
         g_red_slowdown_active = 0;       // 确保速度决策不会继续沿用上一次减速状态
@@ -5507,6 +5636,12 @@ static void update_red_roi_cache_and_preview()
         {
             trigger_beep_event(RED_TRIGGER_BEEP_HOLD_FRAMES, "红块分类触发"); // 红块重新达到触发阈值时蜂鸣器短响，提示“即将开始新一轮分类”
             trigger_red_pid_brake_debug(); // 红块阈值触发蜂鸣时进入 PID 速度目标 0 刹停调试，程序继续推理/图传
+            if(should_latch_zebra_first_recognition_stop(banmacishu,
+                                                          g_zebra_first_recognition_stop_active != 0,
+                                                          true))
+            {
+                g_zebra_first_recognition_stop_active = 1; // 第一个识别阈值命中后锁停车，速度决策只会写 0 目标
+            }
         }
 
         // 下一红块已确认：清除上一次推理完成事件，并解锁开始新一轮推理
@@ -5515,7 +5650,7 @@ static void update_red_roi_cache_and_preview()
         seen_red_disappear_after_lock = false;
         active = true;
         infer_tick = 0;
-        g_class_prepare_active = 1; // 下一红块已确认但推理结果还未返回：提前进入近预瞄准备态，降低后续绕行控制滞后
+        g_class_prepare_active = g_class_detour_enable ? 1 : 0; // 关闭绕行时识别仍执行，但不提前切近预瞄
         if(roi_cached)
         {
             g_red_infer_ready_cache = 1; // 解锁后的第一帧直接允许推理，保持你原来“达到阈值就尽快推理”的行为
@@ -5560,8 +5695,14 @@ static void update_red_roi_cache_and_preview()
         {
             trigger_beep_event(RED_TRIGGER_BEEP_HOLD_FRAMES, "红块分类触发"); // 首次达到红块触发阈值时蜂鸣器报警，便于你在赛道边调阈值
             trigger_red_pid_brake_debug(); // 红块阈值触发蜂鸣时进入 PID 速度目标 0 刹停调试，程序继续推理/图传
+            if(should_latch_zebra_first_recognition_stop(banmacishu,
+                                                          g_zebra_first_recognition_stop_active != 0,
+                                                          true))
+            {
+                g_zebra_first_recognition_stop_active = 1; // 第一个识别阈值命中后锁停车，速度决策只会写 0 目标
+            }
         }
-        g_class_prepare_active = 1; // 红块已稳定触发但 NCNN 结果未返回：本帧先缩短预瞄，让控制点先进入待绕行响应区
+        g_class_prepare_active = g_class_detour_enable ? 1 : 0; // 关闭绕行时识别仍执行，但不提前切近预瞄
     }
 
     if(!active)

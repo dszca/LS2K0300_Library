@@ -7,7 +7,7 @@
 namespace cv { class Mat; }
 
 #ifndef CLASSIFY_INFER_ENABLE
-#define CLASSIFY_INFER_ENABLE 1 // 分类推理总开关：1=启用红块触发+NCNN 推理+分类绕行，0=临时关闭整套分类链
+#define CLASSIFY_INFER_ENABLE 1 // 分类推理总开关：1=启用红块触发+NCNN 推理+分类绕行，0=关闭分类绕行链；红色贴边路障判断仍独立生效
 #endif
 
 // 循迹主流程：图像处理 + 误差计算 + 电机输出
