@@ -6,7 +6,7 @@ struct LuzhangWidthDebugSample
     long long width;
 };
 
-static constexpr int kLuzhangWidthSampleIndex = 20;
+static constexpr int kLuzhangWidthSampleIndex = 15;
 
 static inline LuzhangWidthDebugSample make_luzhang_width_debug_sample(int left_edge_count,
                                                                         int right_edge_count,

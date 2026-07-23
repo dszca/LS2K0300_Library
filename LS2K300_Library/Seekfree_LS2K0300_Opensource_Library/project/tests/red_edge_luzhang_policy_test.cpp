@@ -9,5 +9,10 @@ int main()
     assert(!should_enter_luzhang_for_red_edge_connection(true, true, false, false));
     assert(!should_enter_luzhang_for_red_edge_connection(true, false, true, false));
     assert(!should_enter_luzhang_for_red_edge_connection(true, false, false, true));
+
+    assert(should_block_red_task_for_red_edge_connection(true));
+    assert(!should_block_red_task_for_red_edge_connection(false));
+    assert(!is_luzhang_red_y_allowed(29));
+    assert(is_luzhang_red_y_allowed(30));
     return 0;
 }

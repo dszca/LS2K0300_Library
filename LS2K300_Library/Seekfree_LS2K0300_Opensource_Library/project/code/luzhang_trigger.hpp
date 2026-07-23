@@ -8,9 +8,13 @@ struct LuzhangTriggerDecision
 
 static constexpr int kLuzhangDirectionRight = 1;  // 右绕
 static constexpr int kLuzhangDirectionLeft = -1;  // 左绕
+static constexpr int kLuzhangWidthMaxExclusive = 35; // 路障几何判据只接受路宽小于 35
+static constexpr int kLuzhangInitialErrorOffsetDistance = 4000; // 路障确认后的反向误差保持里程
+static constexpr float kLuzhangInitialErrorOffsetPx = 20.0f; // 路障初段向避障方向叠加的误差
 
 static inline LuzhangTriggerDecision evaluate_luzhang_trigger(bool left_preview_edge_available,
                                                                bool right_preview_edge_available,
+                                                               bool red_slowdown_component_detected,
                                                                bool class_prepare_active,
                                                                bool class_task_active,
                                                                int left_preview_x,
@@ -22,8 +26,9 @@ static inline LuzhangTriggerDecision evaluate_luzhang_trigger(bool left_preview_
     const long long preview_edge_delta = static_cast<long long>(left_preview_x) -
                                          static_cast<long long>(right_preview_x);
     if(!left_preview_edge_available || !right_preview_edge_available ||
-       class_prepare_active || class_task_active ||
-       preview_edge_delta > 30 || preview_edge_delta < -30)
+       !red_slowdown_component_detected || class_prepare_active || class_task_active ||
+       preview_edge_delta >= kLuzhangWidthMaxExclusive ||
+       preview_edge_delta <= -kLuzhangWidthMaxExclusive)
     {
         return rejected;
     }
@@ -39,7 +44,26 @@ static inline LuzhangTriggerDecision evaluate_luzhang_trigger(bool left_preview_
     return rejected;
 }
 
+static inline float apply_luzhang_initial_error_offset(int luzhang_state,
+                                                        int luzhang_distance,
+                                                        int luzhang_direction,
+                                                        float base_error_px)
+{
+    if(luzhang_state != 0 &&
+       luzhang_distance < kLuzhangInitialErrorOffsetDistance &&
+       luzhang_direction != 0)
+    {
+        return base_error_px + static_cast<float>(luzhang_direction) * kLuzhangInitialErrorOffsetPx;
+    }
+    return base_error_px;
+}
+
 static inline bool is_red_task_blocked_by_luzhang(int luzhang_state)
 {
     return luzhang_state != 0;
+}
+
+static inline bool is_luzhang_detection_allowed_for_roundabout(int roundabout_state)
+{
+    return roundabout_state == 0;
 }
