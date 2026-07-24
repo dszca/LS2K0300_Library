@@ -1,7 +1,8 @@
 #pragma once
 
 static constexpr int kClassDetourErrorDistance = 3000;
-static constexpr float kClassDetourErrorOffsetPx = 25.0f;
+static constexpr int kClassDetourPreviewIndex = 8;
+static constexpr float kClassDetourErrorOffsetPx = 10.0f;
 
 inline int classification_detour_mode(bool detour_enabled, int big_class)
 {
@@ -30,25 +31,26 @@ inline float apply_class_detour_error_offset(int task_mode,
     }
     if(task_mode == 1)
     {
-        return base_error_px - kClassDetourErrorOffsetPx; // 左绕：负误差使车辆向左转
+        return base_error_px - kClassDetourErrorOffsetPx; // 左绕：沿左边线基础上再向左叠加 10 像素误差
     }
     if(task_mode == 2)
     {
-        return base_error_px + kClassDetourErrorOffsetPx; // 右绕：正误差使车辆向右转
+        return base_error_px + kClassDetourErrorOffsetPx; // 右绕：沿右边线基础上再向右叠加 10 像素误差
     }
     return base_error_px;
 }
 
-inline bool is_red_slowdown_enabled_for_zebra(bool manual_enable, int zebra_count)
+inline bool is_red_slowdown_enabled(bool manual_enable)
 {
-    return manual_enable || zebra_count >= 2;
+    return manual_enable;
 }
 
-inline bool should_latch_zebra_first_recognition_stop(int zebra_count,
-                                                       bool already_stopped,
-                                                       bool recognition_threshold_reached)
+inline bool should_stop_immediately_after_zebra(int zebra_count)
 {
-    return zebra_count >= 2 &&
-           !already_stopped &&
-           recognition_threshold_reached;
+    return zebra_count >= 2;
+}
+
+inline bool should_release_motor_pwm_after_zebra_stop(int zebra_count)
+{
+    return should_stop_immediately_after_zebra(zebra_count);
 }

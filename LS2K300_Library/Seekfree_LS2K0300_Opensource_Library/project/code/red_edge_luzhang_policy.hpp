@@ -1,6 +1,7 @@
 #pragma once
 
 static constexpr int kLuzhangRedMinY = 30;
+static constexpr int kRedEdgeTaskBlockMinY = 5;
 
 static inline bool should_enter_luzhang_for_red_edge_connection(bool red_edge_connected,
                                                                   bool podao_active,
@@ -18,4 +19,9 @@ static inline bool should_block_red_task_for_red_edge_connection(bool red_edge_c
 static inline bool is_luzhang_red_y_allowed(int red_y)
 {
     return red_y >= kLuzhangRedMinY;
+}
+
+static inline bool is_red_edge_task_block_y_allowed(int red_y)
+{
+    return red_y >= kRedEdgeTaskBlockMinY;
 }

@@ -10,7 +10,8 @@ static constexpr int kLuzhangDirectionRight = 1;  // 右绕
 static constexpr int kLuzhangDirectionLeft = -1;  // 左绕
 static constexpr int kLuzhangWidthMaxExclusive = 35; // 路障几何判据只接受路宽小于 35
 static constexpr int kLuzhangInitialErrorOffsetDistance = 4000; // 路障确认后的反向误差保持里程
-static constexpr float kLuzhangInitialErrorOffsetPx = 20.0f; // 路障初段向避障方向叠加的误差
+static constexpr float kLuzhangInitialErrorOffsetPx = 15.0f; // 路障初段向避障方向叠加的误差
+static constexpr int kLuzhangRecognitionCooldownDistance = 5000; // 红色识别触发后禁止新路障入口的里程
 
 static inline LuzhangTriggerDecision evaluate_luzhang_trigger(bool left_preview_edge_available,
                                                                bool right_preview_edge_available,
@@ -66,4 +67,10 @@ static inline bool is_red_task_blocked_by_luzhang(int luzhang_state)
 static inline bool is_luzhang_detection_allowed_for_roundabout(int roundabout_state)
 {
     return roundabout_state == 0;
+}
+
+static inline bool is_luzhang_detection_blocked_after_recognition(bool cooldown_active,
+                                                                    int cooldown_distance)
+{
+    return cooldown_active && cooldown_distance < kLuzhangRecognitionCooldownDistance;
 }

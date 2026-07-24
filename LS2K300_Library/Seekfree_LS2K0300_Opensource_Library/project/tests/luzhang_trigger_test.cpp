@@ -5,6 +5,12 @@
 
 int main()
 {
+    assert(kLuzhangRecognitionCooldownDistance == 5000);
+    assert(is_luzhang_detection_blocked_after_recognition(true, 0));
+    assert(is_luzhang_detection_blocked_after_recognition(true, 4999));
+    assert(!is_luzhang_detection_blocked_after_recognition(true, 5000));
+    assert(!is_luzhang_detection_blocked_after_recognition(false, 0));
+
     const LuzhangTriggerDecision right_side_obstacle = evaluate_luzhang_trigger(
         true, true, true, false, false, 80, 50, 1, 0);
     assert(right_side_obstacle.trigger);
@@ -73,8 +79,8 @@ int main()
     assert(!is_luzhang_detection_allowed_for_roundabout(2));
     assert(!is_luzhang_detection_allowed_for_roundabout(3));
 
-    assert(apply_luzhang_initial_error_offset(1, 0, -1, 3.0f) == -17.0f);
-    assert(apply_luzhang_initial_error_offset(1, 3999, 1, -3.0f) == 17.0f);
+    assert(apply_luzhang_initial_error_offset(1, 0, -1, 3.0f) == -12.0f);
+    assert(apply_luzhang_initial_error_offset(1, 3999, 1, -3.0f) == 12.0f);
     assert(apply_luzhang_initial_error_offset(1, 4000, -1, 3.0f) == 3.0f);
     assert(apply_luzhang_initial_error_offset(0, 0, -1, 3.0f) == 3.0f);
     assert(apply_luzhang_initial_error_offset(1, 0, 0, 3.0f) == 3.0f);
