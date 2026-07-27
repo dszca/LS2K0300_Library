@@ -281,8 +281,8 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     }
     else if(speed_tune_mode || red_pid_brake_mode)
     {
-    Speed_Goal_l = Speed_Goal; // 速度环单独联调/红块刹停时左右轮同目标，不叠加方向差速，便于直接观察速度环响应
-    Speed_Goal_r = Speed_Goal; // 右轮同目标速度：用于对比左右编码器反馈和速度环参数是否一致
+    Speed_Goal_l = Speed_Goal_l; // 速度环单独联调/红块刹停时左右轮同目标，不叠加方向差速，便于直接观察速度环响应
+    Speed_Goal_r = Speed_Goal_r; // 右轮同目标速度：用于对比左右编码器反馈和速度环参数是否一致
     }
     else if(diff>0)
     {
@@ -300,6 +300,23 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     Speed_Goal_l = Speed_Goal - (diff * k_jia_use); // 左轮目标速度=基准-差速
     Speed_Goal_r = Speed_Goal + (diff * k_jian_use); // 右轮目标速度=基准+差速
     }
+    /*
+     int licheng = (encoder_dir_1.get_count() + encoder_dir_2.get_count()) ;
+     printf("licheng=%d\n",licheng);
+    int jifen ;
+    jifen += licheng ;
+    if(jifen > 4000)
+    {
+        Speed_Goal_l=0;
+        Speed_Goal_r=0;
+    }
+    else 
+    {
+        Speed_Goal_l=10;
+        Speed_Goal_r=10;
+    }
+    printf("jifen=%d\n",jifen);
+    */
     this->Speed_Goal_l = Speed_Goal_l; // 同步类内左轮目标速度：电机回调发送波形、起转死区补偿都依赖这个成员
     this->Speed_Goal_r = Speed_Goal_r; // 同步类内右轮目标速度：保证“控制实际值”和“显示/补偿读取值”一致
 
@@ -350,7 +367,7 @@ void pid_example_usage() // 使用示例函数
     int right_pwm = incremental_pid.pwmr; // 取右轮PWM
     (void)left_pwm; // 示例函数不真正下发电机，占位变量显式标记为已使用，避免编译器告警
     (void)right_pwm; // 示例函数不真正下发电机，占位变量显式标记为已使用，避免编译器告警
-
+   //  void stop();
     // 4) 将 PWM 输出到电机（在你的工程里用 motor_pwm_1/2 实际输出）
     // motor_pwm_1.set_duty(abs(left_pwm));  motor_dir_1.set_level(left_pwm >= 0);
     // motor_pwm_2.set_duty(abs(right_pwm)); motor_dir_2.set_level(right_pwm >= 0);

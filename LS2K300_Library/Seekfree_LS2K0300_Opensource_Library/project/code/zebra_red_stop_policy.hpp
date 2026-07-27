@@ -47,7 +47,7 @@ inline bool is_red_slowdown_enabled(bool manual_enable)
 
 inline bool should_stop_immediately_after_zebra(int zebra_count)
 {
-    return zebra_count >= 2;
+    return zebra_count > 2;
 }
 
 inline bool should_release_motor_pwm_after_zebra_stop(int zebra_count)
