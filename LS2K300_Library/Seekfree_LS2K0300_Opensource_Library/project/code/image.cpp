@@ -60,7 +60,7 @@ volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里�
 // 圆环2后半段仍转不够时适当增大 kRoundState2ReadyMinError*；出现过度内切或反打时先减小该值。
 // 红块误减速时增大 RED_EDGE_SLOWDOWN_MIN_POINTS / RED_EDGE_TRIGGER_MIN_POINTS；来不及减速时先降低有效列数阈值，再减小 g_red_slowdown_speed_scale。
 static constexpr float kRoundState2ReadyMinErrorLeftPx = 13.0f; // 左圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该正向误差
-static constexpr float kRoundState2ReadyMinErrorRightPx =-13.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
+static constexpr float kRoundState2ReadyMinErrorRightPx = -13.0f; // 右圆环状态2后半段最小误差（单位：像素）：误差过小或反向时至少保持该负向误差
 float g_red_slowdown_speed_scale = 0.3f;       // 红块提前减速系数（范围建议 0~1）：只乘在正常速度结果上，值越小减速越明显
 int g_red_slowdown_hold_distance_max = 2500;  // 红块提前减速最大保持里程（单位：左右编码器绝对步数和）：模型迟迟未置任务时超过该值强制结束减速
 cv::Mat g_red_roi64_cache;                      // 48x48 彩色 ROI 缓存：沿用原变量名，减少对现有结构的连锁改动
@@ -411,7 +411,7 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.1f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    85.0f, // aver_Speed
+    90.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -575,10 +575,10 @@ static bool has_red_luzhang_component_this_frame(); // 与红色减速共用连�
 #define RED_PURE_R_MIN 120         // 红块最小 R 通道阈值：放宽暗处和反光边缘的红色保留范围
 #endif
 #ifndef RED_PURE_G_MAX
-#define RED_PURE_G_MAX 70          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
+#define RED_PURE_G_MAX 60          // 红块最大 G 通道阈值：兼容实拍中红块受反光后的偏黄分量
 #endif
 #ifndef RED_PURE_B_MAX
-#define RED_PURE_B_MAX 70          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
+#define RED_PURE_B_MAX 60          // 红块最大 B 通道阈值：兼容实拍中红块边缘的亮度混色
 #endif
 #ifndef RED_DETECT_EVERY_N
 #define RED_DETECT_EVERY_N 1       // 红块检测降频周期：设为 1 每帧检测，值越大越省 CPU 但触发越慢
@@ -1205,7 +1205,7 @@ void motor_control_callback()
     {
         fuya_dutyL1 = 500; // 保持状态变量为停车值，避免其他回调下一拍又恢复旧的负压占空比
         fuya_dutyR1 = 500;
-        clean_frame();     // 第三条斑马线后每个 2ms 内环都释放两路电机 PWM，并关闭两路负压 PWM
+        clean_frame();     // 第二条斑马线后每个 2ms 内环都释放两路电机 PWM，并关闭两路负压 PWM
         return;            // 禁止继续进入 PID/起转补偿，避免停车 PWM 被本周期重新下发
     }
     
@@ -1731,13 +1731,12 @@ bool initCamera()
         g_lq_camera.reset();
         return false;
     }
-
-   // if(!g_lq_camera->set_exposure_manual(100)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
-   // {
-   //     g_lq_camera->stop_collect();
-     //   g_lq_camera.reset();
-    //    return false;
-   // }
+    if(!g_lq_camera->set_exposure_manual(100)) // 灵眼 Pro 手动曝光值：官方建议 20~200，现场调曝光直接改这里
+    {
+        g_lq_camera->stop_collect();
+        g_lq_camera.reset();
+        return false;
+    }
 
     frame = cv::Mat(CAMERA_FRAME_H, CAMERA_FRAME_W, CV_8UC3);
     frame2 = cv::Mat(LCDH, LCDW, CV_8UC3);
@@ -4600,7 +4599,7 @@ void speed_juece()
 {
     if(should_stop_immediately_after_zebra(banmacishu))
     {
-        speed_act = 0; // 第三条斑马线命中后立即停车，不等待红块识别阈值
+        speed_act = 0; // 第二条斑马线命中后立即停车，不等待红块识别阈值
         fuya_dutyL1 = 500; // 斑马线停车时关闭左负压
         fuya_dutyR1 = 500; // 斑马线停车时关闭右负压
         return;

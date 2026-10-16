@@ -20,11 +20,11 @@ int main()
     assert(is_red_slowdown_enabled(true));
 
     assert(!should_stop_immediately_after_zebra(1));
-    assert(!should_stop_immediately_after_zebra(2));
+    assert(should_stop_immediately_after_zebra(2));
     assert(should_stop_immediately_after_zebra(3));
 
     assert(!should_release_motor_pwm_after_zebra_stop(1));
-    assert(!should_release_motor_pwm_after_zebra_stop(2));
+    assert(should_release_motor_pwm_after_zebra_stop(2));
     assert(should_release_motor_pwm_after_zebra_stop(3));
     return 0;
 }
