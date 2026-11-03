@@ -265,7 +265,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 8000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 7000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 0.0f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -340,12 +340,12 @@ int g_podao_debug_print_interval = 120; // 坡道调试打印间隔（单位：�
 float k_jia=0.01f; // 差速分配系数 k_jia：当前运行时实际使用值，默认跟随“普通巡线”参数档
 float k_jian=1.5f; // 差速分配系数 k_jian：当前运行时实际使用值，默认跟随“普通巡线”参数档
 
-float P_fx1 = 5.0;//0.88;//1.31;//0.2;//2;//1.9//2//2
-float I_fx1 = 4.0;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx1 = 5.5;//0.88;//1.31;//0.2;//2;//1.9//2//2
+float I_fx1 = 4.5;//0.27;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx1 = 0;//1.2;//0.7;//1.75//1.8//4.6
 
-float P_fx3 = 5.0;//右电机12
-float I_fx3 = 4.0;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
+float P_fx3 = 5.5;//右电机12
+float I_fx3 = 4.5;//0.34;//0.03;//0.2f;// 速度环I系数：用于消除稳态误差，当前 5ms 控制周期下建议从很小值开始试
 float D_fx3 = 0;
 
 int yumao = 31; // 预瞄点行号：当前运行时实际使用值，默认跟随“普通巡线”参数档
@@ -411,7 +411,7 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.1f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    90.0f, // aver_Speed
+    95.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -593,7 +593,7 @@ static bool has_red_luzhang_component_this_frame(); // 与红色减速共用连�
 #endif
 
 #ifndef ASSISTANT_IP
-#define ASSISTANT_IP "192.168.0.200"
+#define ASSISTANT_IP "10.177.245.125"
 #endif
 #ifndef ASSISTANT_PORT
 #define ASSISTANT_PORT 8086
@@ -3664,6 +3664,10 @@ void if_banmaxian()
        qipao=1;                    // 斑马线命中后立刻进入起跑/跨线保护状态：避免同一条斑马线被连续多帧重复计数
        qipaojuli=0;                // 每次新命中斑马线都重新开始累计保护里程：防止沿用上一次残留里程
        banmacishu++;               // 斑马线计数在“命中瞬间”加一：第一次开始跑，第二次停车，保持你要的逻辑
+       if(banmacishu==2)
+       {
+        printf("第二条圈开始\r\n");
+       }
    }
 }
 
@@ -3980,6 +3984,7 @@ static bool confirm_shizi_search_window_for_frame()
 {
     if (qipao == 1)
     {
+        printf("开始起跑\n");
         qipaojuli += get_encoder_step_abs_sum(); // 起跑保护里程按左右编码器绝对值累计：避免转向或符号定义不同导致保护时间忽长忽短
     }
     if (qipaojuli >= 3000)
@@ -4599,6 +4604,7 @@ void speed_juece()
 {
     if(should_stop_immediately_after_zebra(banmacishu))
     {
+        printf("斑马线停车\n");
         speed_act = 0; // 第二条斑马线命中后立即停车，不等待红块识别阈值
         fuya_dutyL1 = 500; // 斑马线停车时关闭左负压
         fuya_dutyR1 = 500; // 斑马线停车时关闭右负压
