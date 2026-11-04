@@ -1,5 +1,6 @@
 #include <iostream>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -3386,6 +3387,26 @@ static int get_encoder_step_abs_sum()
     return enc_l_abs + enc_r_abs; // 状态机里程累计值：使用绝对值避免转向时左右编码器符号互相抵消
 }
 
+// 关键事件时间戳：起跑 / 第一圈结束 / 斑马线停车三处打印共用
+// 跑车时车联网、系统时间已校时，直接打印本地日期时间（含毫秒），方便和现场记录/其他日志对照
+static const char* get_event_timestamp_str()
+{
+    static char timestamp_buf[80]; // 仅图像线程调用，静态缓冲区不会和其他线程冲突；留足空间避免 -Wformat-truncation 告警
+    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
+    const std::time_t now_sec = std::chrono::system_clock::to_time_t(now);
+    const long long now_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+        now.time_since_epoch()).count() % 1000; // 取秒内的毫秒部分
+    const std::tm* now_tm = std::localtime(&now_sec);
+    if(now_tm == nullptr)
+    {
+        return "0000-00-00 00:00:00.000"; // 取时间失败时退回占位符，避免打印流程出错
+    }
+    snprintf(timestamp_buf, sizeof(timestamp_buf), "%04d-%02d-%02d %02d:%02d:%02d.%03lld",
+             now_tm->tm_year + 1900, now_tm->tm_mon + 1, now_tm->tm_mday,
+             now_tm->tm_hour, now_tm->tm_min, now_tm->tm_sec, now_ms);
+    return timestamp_buf;
+}
+
 static bool is_podao_no_perspective_active()
 {
     return (g_podao_no_perspective != 0); // 统一给搜线和中线生成判断，避免多处直接依赖 podao 状态值
@@ -3664,9 +3685,13 @@ void if_banmaxian()
        qipao=1;                    // 斑马线命中后立刻进入起跑/跨线保护状态：避免同一条斑马线被连续多帧重复计数
        qipaojuli=0;                // 每次新命中斑马线都重新开始累计保护里程：防止沿用上一次残留里程
        banmacishu++;               // 斑马线计数在“命中瞬间”加一：第一次开始跑，第二次停车，保持你要的逻辑
-       if(banmacishu==2)
+       if(banmacishu==1)
        {
-        printf("第二条圈开始\r\n");
+        printf("[%s] 开始起跑\n", get_event_timestamp_str()); // 首次压斑马线即起跑：计数器只到 1 一次，天然只打印一次
+       }
+       else if(banmacishu==2)
+       {
+        printf("[%s] 第二条圈开始\r\n", get_event_timestamp_str()); // 第二轮斑马线命中：即第一圈结束时刻，同样只打印一次
        }
    }
 }
@@ -3984,7 +4009,6 @@ static bool confirm_shizi_search_window_for_frame()
 {
     if (qipao == 1)
     {
-        printf("开始起跑\n");
         qipaojuli += get_encoder_step_abs_sum(); // 起跑保护里程按左右编码器绝对值累计：避免转向或符号定义不同导致保护时间忽长忽短
     }
     if (qipaojuli >= 3000)
@@ -4604,7 +4628,12 @@ void speed_juece()
 {
     if(should_stop_immediately_after_zebra(banmacishu))
     {
-        printf("斑马线停车\n");
+        static bool zebra_stop_print_done = false; // 停车打印只做一次：speed_juece() 每帧都会进入本分支，停车后图像线程还在跑，不去重会一直刷屏
+        if(!zebra_stop_print_done)
+        {
+            printf("[%s] 斑马线停车\n", get_event_timestamp_str()); // 最后斑马线停车时刻：与起跑时间相减即总用时
+            zebra_stop_print_done = true;
+        }
         speed_act = 0; // 第二条斑马线命中后立即停车，不等待红块识别阈值
         fuya_dutyL1 = 500; // 斑马线停车时关闭左负压
         fuya_dutyR1 = 500; // 斑马线停车时关闭右负压
