@@ -1,6 +1,5 @@
 #include <iostream>
 #include <chrono>
-#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -28,7 +27,6 @@
 #include "lq_camera_ex.hpp"
 void clean_frame(); // 安全停机输出清零函数前置声明：供 PIT 回调和退出收尾共用
 static void clear_roundabout_state_for_recognition(); // 高置信识别结果到达时退出圆环状态机
-extern int banmacishu; // 斑马线累计次数定义在元素状态区；2ms 电机内环也要据此持续释放 PWM
 static std::unique_ptr<lq_camera_ex> g_lq_camera; // 灵眼 Pro 摄像头对象：延迟到 initCamera() 创建，避免全局构造阶段提前占用设备
 cv::Mat frame, frame2, gray_frame_full, gray_frame, compressed, debug_tx_frame, debug_tx_color_frame;  // 图像缓存：原图、缩放图、原图灰度、缩放灰度、二值图、灰度调试图、彩色调试图
 zf_device_imu imu_dev;                           // 逐飞 IMU 设备对象：复用官方库完成 IMU660/963 自动识别、初始化与原始角速度读取
@@ -54,6 +52,7 @@ volatile uint8_t g_red_roi_preview_active = 0;  // 红块 ROI 框选有效标志
 volatile uint8_t g_red_infer_ready_cache = 0;   // 推理触发缓存标志：1 表示本帧已准备好 48x48 ROI，等待 main.cpp 取走并推理
 volatile uint8_t g_class_prepare_active = 0;    // 分类准备态标志：红块已稳定触发但 NCNN 结果未生效时置 1，用于提前缩短预瞄减少绕行滞后
 volatile uint8_t g_red_trigger_pid_brake_active = 0; // 红块触发 PID 刹停锁定标志：1=速度目标持续压为 0，程序继续采集/图传/推理，仅用于调试触发距离
+volatile uint8_t g_zebra_pid_brake_active = 0;      // 斑马线停车主动刹停标志：1=目标速度为 0 时仍进入速度环，用编码器反馈输出反向 PWM 主动压速到 0，不再滑行
 volatile uint8_t g_red_slowdown_active = 0;     // 红块提前减速状态：1=RGB 红色连通块边界有效列数达到减速阈值，速度决策在普通状态下叠加减速系数
 volatile int g_red_slowdown_hold_distance = 0;  // 红块提前减速累计里程（单位：左右编码器绝对步数和）：触发减速后累计，模型任务/路障/超时任一成立后清零
 // ===================== 本轮新增调参总区 =====================
@@ -266,7 +265,7 @@ float P_gyro = 0.1f; // 角速度环 P 系数：目标角速度误差到 steer �
 float I_gyro = 0.0f; // 角速度环 I 系数：用于修正持续存在的角速度静差，默认先关闭，避免初次联调时积分抢控制权
 float D_gyro = 0.0f; // 角速度环 D 系数：用于抑制角速度环快速抖动，默认先关闭，后续再按实车振荡情况少量加入
 float gyro_target_scale = 1.0f; // 外环 steer 到目标角速度的缩放系数：默认与 P_gyro=0.1 配套，尽量保持旧“方向环+GKD”初始手感
-float g_yaw_rate_target_limit_abs = 7000.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
+float g_yaw_rate_target_limit_abs = 7200.0f; // 目标角速度绝对值限幅（单位：IMU Z 原始计数）：同时限制图像外环和手动 ch7 给到 2ms 角速度环的目标，<=0 表示关闭限幅
 float g_direction_outer_d_err_limit_px = 0.0f; // 方向外环 D 项单拍误差变化限幅（像素）：限制坏帧/预瞄点小跳动被 D_fx 放大
 
 float P_fx_curve; // 弯道方向外环 P（单位：转向量/像素误差）：普通巡线曲率 blend=1 时替代 P_fx，默认略强于普通巡线 P=31.2
@@ -323,7 +322,7 @@ int g_luzhang_detect_block_after_raoxing_distance = 8000; // 路障屏蔽状态�
 
 // 坡道 TOF 状态机参数区：
 // 只在普通巡线进入坡道前触发；TOF 阈值和里程均强依赖实车安装角度，调坡道时优先只改这一组变量。
-uint8_t g_podao_enable = 1; // 坡道检测总开关：1=允许 DL1X 触发坡道状态，0=完全旁路并保持原逆透视流程
+uint8_t g_podao_enable = 0; // 坡道检测总开关：1=允许 DL1X 触发坡道状态，0=完全旁路并保持原逆透视流程
 int g_podao_tof_enter_min = 20; // 坡道触发 TOF 原始距离下限（单位：DL1X in_distance_raw 原始值）：低于该值按无效读数处理
 int g_podao_tof_enter_max = 700; // 坡道触发 TOF 原始距离上限（单位：DL1X in_distance_raw 原始值）：距离落在[min,max]并连续满足才认为检测到坡道
 int g_podao_tof_confirm_frames = 3; // 坡道 TOF 连续确认帧数（单位：图像帧）：越大越抗误触发，但进入坡道会更晚
@@ -408,11 +407,11 @@ static TrackPidProfile g_track_pid_profile_normal =
     0.05f,   // I_gyro//0.01
     3.5f,   // D_gyro，//3.5
     13.0f,   // gyro_target_scale //11
-    32,     // yumao，//28
+    34,     // yumao，//28
     0.1f, // Speed_Diffen_xishu：普通巡线差速系数，越大同样转向下左右轮差速越大
     1.0f,  // k_jia//1
     1.1f,   // k_jian//1
-    95.0f, // aver_Speed
+    100.0f, // aver_Speed
 };
 
 static CurvePidProfile g_track_pid_profile_normal_curve =
@@ -957,6 +956,8 @@ static void send_assistant_scope_uart_once()
     zf_driver_encoder encoder_dir_1(ZF_ENCODER_DIR_1);
     zf_driver_encoder encoder_dir_2(ZF_ENCODER_DIR_2);
 
+    
+
     struct pwm_info motor_1_pwm_info;
     struct pwm_info motor_2_pwm_info;
     //struct pwm_info servo_pwm_info;
@@ -1202,14 +1203,8 @@ void motor_control_callback()
         return;
     }
 
-    if(should_release_motor_pwm_after_zebra_stop(banmacishu))
-    {
-        fuya_dutyL1 = 500; // 保持状态变量为停车值，避免其他回调下一拍又恢复旧的负压占空比
-        fuya_dutyR1 = 500;
-        clean_frame();     // 第二条斑马线后每个 2ms 内环都释放两路电机 PWM，并关闭两路负压 PWM
-        return;            // 禁止继续进入 PID/起转补偿，避免停车 PWM 被本周期重新下发
-    }
-    
+    // 斑马线停车不再在 2ms 内环里直接释放 PWM：图像线程在 speed_juece() 把目标速度置 0，
+    // 由速度环按正常停车语义处理（目标速度为 0 时控制状态回零、PWM 输出 0），不再单独硬切。
     esc_pwm_1.set_duty(fuya_dutyL1); // 负压 PWM 通过电调1输出：复用现有 speed_juece() 的 0/600 结果，停车时自动停负压，两路继续共用这一条 PWM
     esc_pwm_2.set_duty(fuya_dutyR1);
     // 当前 2ms 内环控制周期读取一次 IMU Z 轴角速度原始值：
@@ -1227,12 +1222,12 @@ void motor_control_callback()
 
     incremental_pid.Speed_Measure();
     
-    if(g_red_trigger_pid_brake_active)
+    if(g_red_trigger_pid_brake_active || g_zebra_pid_brake_active)
     {
-        speed_act = 0.0f;                  // 红块刹停调试期间持续锁目标速度为 0，防止图像线程下一帧把速度重新抬起来
+        speed_act = 0.0f;                  // 红块/斑马线刹停期间持续锁目标速度为 0，防止图像线程下一帧把速度重新抬起来
         g_yaw_rate_target_snapshot = 0.0f; // 刹停期间目标角速度同步清零，只让左右轮按速度环压到 0，不再叠加转向差速
         g_yaw_rate_target_raw_snapshot = 0.0f; // 平滑前目标同步清零，方便示波器确认刹停已断开方向外环
-        fuya_dutyL1 = 500;                 // 红块刹停时负压/电调回停车值，避免车停后负压继续工作
+        fuya_dutyL1 = 500;                 // 刹停时负压/电调回停车值，避免车停后负压继续工作
         fuya_dutyR1 = 500;                 // 右侧停车值同步维护，保持状态变量一致
     }
 
@@ -3387,24 +3382,13 @@ static int get_encoder_step_abs_sum()
     return enc_l_abs + enc_r_abs; // 状态机里程累计值：使用绝对值避免转向时左右编码器符号互相抵消
 }
 
-// 关键事件时间戳：起跑 / 第一圈结束 / 斑马线停车三处打印共用
-// 跑车时车联网、系统时间已校时，直接打印本地日期时间（含毫秒），方便和现场记录/其他日志对照
-static const char* get_event_timestamp_str()
+// 关键事件时间戳：起跑 / 第一圈结束 / 斑马线停车三处打印共用，返回距起跑（首次调用）的秒数
+// 板端系统时间不准，这里用单调时钟，只关心时间间隔，不依赖 NTP 校时和时区设置
+static double get_event_timestamp_s()
 {
-    static char timestamp_buf[80]; // 仅图像线程调用，静态缓冲区不会和其他线程冲突；留足空间避免 -Wformat-truncation 告警
-    const std::chrono::system_clock::time_point now = std::chrono::system_clock::now();
-    const std::time_t now_sec = std::chrono::system_clock::to_time_t(now);
-    const long long now_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-        now.time_since_epoch()).count() % 1000; // 取秒内的毫秒部分
-    const std::tm* now_tm = std::localtime(&now_sec);
-    if(now_tm == nullptr)
-    {
-        return "0000-00-00 00:00:00.000"; // 取时间失败时退回占位符，避免打印流程出错
-    }
-    snprintf(timestamp_buf, sizeof(timestamp_buf), "%04d-%02d-%02d %02d:%02d:%02d.%03lld",
-             now_tm->tm_year + 1900, now_tm->tm_mon + 1, now_tm->tm_mday,
-             now_tm->tm_hour, now_tm->tm_min, now_tm->tm_sec, now_ms);
-    return timestamp_buf;
+    // 计时起点取首次调用时刻（正常跑车时就是起跑打印所在的那一帧），返回距起点的秒数（含毫秒精度）
+    static const std::chrono::steady_clock::time_point event_log_epoch = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - event_log_epoch).count();
 }
 
 static bool is_podao_no_perspective_active()
@@ -3684,14 +3668,10 @@ void if_banmaxian()
    {
        qipao=1;                    // 斑马线命中后立刻进入起跑/跨线保护状态：避免同一条斑马线被连续多帧重复计数
        qipaojuli=0;                // 每次新命中斑马线都重新开始累计保护里程：防止沿用上一次残留里程
-       banmacishu++;               // 斑马线计数在“命中瞬间”加一：第一次开始跑，第二次停车，保持你要的逻辑
+       banmacishu++;               // 斑马线计数在“命中瞬间”加一：第一次斑马线进入第二圈，第三次斑马线停车结束
        if(banmacishu==1)
        {
-        printf("[%s] 开始起跑\n", get_event_timestamp_str()); // 首次压斑马线即起跑：计数器只到 1 一次，天然只打印一次
-       }
-       else if(banmacishu==2)
-       {
-        printf("[%s] 第二条圈开始\r\n", get_event_timestamp_str()); // 第二轮斑马线命中：即第一圈结束时刻，同样只打印一次
+        printf("[%.3f s] 第二圈开始\r\n", get_event_timestamp_s()); // 第一次检测到斑马线：计数器只到 1 一次，天然只打印一次
        }
    }
 }
@@ -4631,10 +4611,11 @@ void speed_juece()
         static bool zebra_stop_print_done = false; // 停车打印只做一次：speed_juece() 每帧都会进入本分支，停车后图像线程还在跑，不去重会一直刷屏
         if(!zebra_stop_print_done)
         {
-            printf("[%s] 斑马线停车\n", get_event_timestamp_str()); // 最后斑马线停车时刻：与起跑时间相减即总用时
+            printf("[%.3f s] 结束\n", get_event_timestamp_s()); // 最后斑马线停车：与开跑时间相减即总用时，只打印一次
             zebra_stop_print_done = true;
         }
-        speed_act = 0; // 第二条斑马线命中后立即停车，不等待红块识别阈值
+        g_zebra_pid_brake_active = 1; // 置主动刹停标志：速度环目标保持 0，但继续用编码器反馈闭环，输出反向 PWM 把车压到完全停住
+        speed_act = 0; // 第三条斑马线命中后把目标速度置 0，配合上面的刹停标志走主动刹车而不是滑行
         fuya_dutyL1 = 500; // 斑马线停车时关闭左负压
         fuya_dutyR1 = 500; // 斑马线停车时关闭右负压
         return;
@@ -5968,6 +5949,7 @@ void system_init()
 void threads_init()
 {
     system_init();
+    printf("[%.3f s] 开跑\n", get_event_timestamp_s()); // 上电初始化完成即打印开跑：这里也是事件时间戳的起点（首次调用该函数）
     pit_timer_direction.init_ms(8, direction_control_callback);
     pit_timer_inner.init_ms(2, motor_control_callback); // 2ms 电机内环挂正式控制回调：动态速度、缓启动和速度环都从这里进入 PWM 主链
     //pit_timer.init_ms(1,esc_control_callback);

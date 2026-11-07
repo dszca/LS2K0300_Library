@@ -8,6 +8,7 @@ extern volatile float g_gyro_z_snapshot; // 当前 2ms 控制周期采样的 IMU
 extern volatile float g_yaw_rate_target_snapshot; // 当前 8ms 方向外环输出的目标角速度：供 2ms 角速度环直接读取
 extern volatile float g_yaw_rate_target_raw_snapshot; // 当前 8ms 方向外环限幅后的原始目标角速度：供示波器判断目标链路
 extern volatile uint8_t g_red_trigger_pid_brake_active; // 红块触发 PID 刹停锁定：1=目标速度为 0 时仍进入速度环主动压速，0=原停车清零语义
+extern volatile uint8_t g_zebra_pid_brake_active; // 斑马线停车主动刹停：1=目标速度为 0 时仍进入速度环，用编码器反馈反向压速到 0
 extern uint8_t g_assistant_disconnect_direction_outer; // 角速度环单独联调开关：1 时临时断开方向外环，改为手动目标角速度
 extern float g_assistant_yaw_rate_target; // 上位机手动目标角速度：断开方向外环时直接作为角速度环设定值
 extern uint8_t g_assistant_speed_loop_tune_enable; // 速度环单独联调开关：1 时断开图像速度决策和方向差速，只用手动目标速度调左右速度环
@@ -213,12 +214,12 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     last_yaw_tune_mode = yaw_tune_mode;
     last_speed_tune_mode = speed_tune_mode;
 
-    const bool red_pid_brake_mode = (g_red_trigger_pid_brake_active != 0); // 红块刹停调试：允许目标速度为 0 时继续走速度环，用编码器反馈主动压速
-    Speed_Goal = red_pid_brake_mode ? 0.0f :
+    const bool pid_brake_mode = ((g_red_trigger_pid_brake_active != 0) || (g_zebra_pid_brake_active != 0)); // 红块/斑马线主动刹停：目标速度为 0 时仍走速度环，用编码器反馈反向压速到 0
+    Speed_Goal = pid_brake_mode ? 0.0f :
                  (speed_tune_mode ? g_assistant_speed_loop_target :
                  (yaw_tune_mode ? 0.0f : temp)); // 速度环单调用手动速度；角速度环单调强制零基础速度；正常模式用图像速度决策
     // 目标速度为 0 时直接进入停车模式，避免差速项把 PWM 拉成负数
-    if(!yaw_tune_mode && !speed_tune_mode && !red_pid_brake_mode && (Speed_Goal > -1e-3f) && (Speed_Goal < 1e-3f))
+    if(!yaw_tune_mode && !speed_tune_mode && !pid_brake_mode && (Speed_Goal > -1e-3f) && (Speed_Goal < 1e-3f))
     {
         reset_control_runtime_state(); // 正常模式下基础速度为 0 仍沿用原停车语义：整套控制状态全部回零
         reset_track_error_history_8ms(0.0f);
@@ -230,13 +231,13 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     // 3) 2ms 内环读取目标角速度和 IMU Z 轴角速度闭环，输出 steer
     // 4) 由 steer 生成左右轮目标速度
     // 5) 速度环继续使用原增量式 PID，只在周期变化处做最小必要等效换算
-    if(red_pid_brake_mode || speed_tune_mode)
+    if(pid_brake_mode || speed_tune_mode)
     {
         Det_True = 0.0f;                 // 红块刹停/速度环单调只看速度环，不继续显示/使用图像转向误差
         reset_track_error_history_8ms(0.0f); // 清方向外环历史误差：避免后续退出调试时 D 项带入刹停前误差
         set_yaw_rate_target_8ms(0.0f); // 目标角速度清零：刹停阶段左右轮同目标速度 0，不叠加差速
     }
-    const bool yaw_loop_disabled = red_pid_brake_mode || speed_tune_mode; // 速度环单调和红块刹停都不允许角速度环输出差速，确保左右轮目标只来自速度环
+    const bool yaw_loop_disabled = pid_brake_mode || speed_tune_mode; // 速度环单调和红块刹停都不允许角速度环输出差速，确保左右轮目标只来自速度环
     const float target_yaw_rate = yaw_loop_disabled ? 0.0f : clamp_yaw_rate_target(g_yaw_rate_target_snapshot); // 进入角速度环前再兜底限幅，防止其他路径写入过大目标
     const float gyro_z = g_gyro_z_snapshot; // 读取当前 2ms 控制周期的 IMU660 Z 轴角速度原始值：正负号保持逐飞库原始方向约定
     const float kGyroDeadband = 5.0f; // 陀螺仪死区（原始计数）：小角速度时屏蔽抖动，避免直道被微小零漂持续扰动
@@ -279,7 +280,7 @@ void IncrementalPIDController::madasudu(float temp) // 串级PID主计算(角速
     Speed_Goal_l = -diff; // 零速联调模式下左右轮目标速度直接按对称反向生成：便于原地手动打角测试角速度环方向和力度
     Speed_Goal_r =  diff; // 零速联调模式下左右轮目标速度直接按对称反向生成：不再沿用正常跑车时不对称差速分配
     }
-    else if(speed_tune_mode || red_pid_brake_mode)
+    else if(speed_tune_mode || pid_brake_mode)
     {
     Speed_Goal_l = Speed_Goal; // 速度环单独联调/红块刹停时左右轮同目标，不叠加方向差速，便于直接观察速度环响应
     Speed_Goal_r = Speed_Goal; // 右轮同目标速度：用于对比左右编码器反馈和速度环参数是否一致
